@@ -91,7 +91,7 @@ def _strip_threaded_bores(cap):
 		circ = all(isinstance(e.Curve, Part.Circle) for e in es)
 		if circ and abs(sum(e.Length for e in es) - 2 * math.pi * es[0].Curve.Radius) < 1e-6 \
 		   and all(e.Curve.Center.sub(es[0].Curve.Center).Length < 1e-6 for e in es) \
-		   and importerThreads.match(2 * es[0].Curve.Radius):
+		   and (importerThreads.match(2 * es[0].Curve.Radius) or importerThreads.match_hole(2 * es[0].Curve.Radius)):
 			dropped += 1
 			continue
 		keep.append(w)
@@ -309,6 +309,11 @@ def build(doc, recipe, name, group=None):
 			threaded.append((hole, std))
 			doc.recompute()   # next feature's base must be computed
 			_log(u"    hole %d: %s (%s) -> %s" % (k + 1, t["designation"], t["standard"], ft or "plain hole, thread type not available"))
+		elif importerThreads and importerThreads.match_hole(2 * r):
+			hs.Placement = _placement_for(ax, centre + ax * (h / 2.0))
+			hs.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), r))
+			importerThreads.make_plain_hole(body, hs, 2 * r, u"Hole%d (\u00d8%g)" % (k + 1, round(2 * r, 3)))
+			doc.recompute()
 		else:
 			hs.Placement = _placement_for(ax, centre)
 			hs.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), r))

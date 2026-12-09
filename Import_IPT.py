@@ -294,6 +294,7 @@ def create3dModel(root, doc):
 	try:
 		import importerThreads
 		importerThreads.THREADS = importerThreads.collect(getModel())
+		importerThreads.HOLES = importerThreads.collect_holes(getModel())
 		for t in importerThreads.THREADS:
 			logInfo(u"    thread: %s (%s), core %s mm" % (t['designation'], t['standard'], t['minor']))
 	except Exception as e:
@@ -316,7 +317,29 @@ def create3dModel(root, doc):
 				importModel(root)
 			elif (strategy == STRATEGY_STEP):
 				convertModel(root, doc.Name)
+		_checkFlatPattern(doc)
 	return
+
+def _checkFlatPattern(doc):
+	"""Inventor has bends, but the stored body has no bend surfaces: the file was most likely
+	saved with the flat pattern active, so the imported geometry is the flat pattern."""
+	try:
+		import re as _re
+		seg = getModel().RSeMetaData.get('PmDCSegment')
+		names = [n.name or '' for n in seg.elementNodes.values() if getattr(n, 'typeName', '') == 'Feature']
+		if not any(_re.match(r'(Bend|Flange|Contour Flange|Fold|Hem)\d', nm) for nm in names):
+			return
+		shapes = [o.Shape for o in doc.Objects if hasattr(o, 'Shape') and not o.Shape.isNull() and o.Shape.Solids]
+		if any(f.Surface.__class__.__name__ == 'Cylinder' and abs(f.ParameterRange[1] - f.ParameterRange[0]) < 6.28
+		       for sh in shapes for f in sh.Faces):
+			return
+		msg = ("Inventor has flange/bend features, but the stored body is flat: the file was probably saved "
+		       "with the flat pattern active. Imported geometry = flat pattern. Open in Inventor, switch to "
+		       "the folded model, save, and import again.")
+		logWarning(u"    " + msg)
+		doc.Comment = (doc.Comment + "\n" if doc.Comment else "") + msg
+	except Exception as e:
+		logWarning(u"    flat-pattern check failed: %s" % e)
 
 def _get_property_data(section, index, s):
 	begin = section[index + 1]

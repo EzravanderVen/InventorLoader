@@ -8,6 +8,7 @@ the FreeCAD Hole gets the same thread (cosmetic) and the same core diameter.
 import re
 
 THREADS = []   # threads of the file currently being imported
+HOLES = []     # diameters (mm) of Inventor Hole features of the current file
 
 
 def _num(s):
@@ -34,6 +35,29 @@ def collect(model):
 		if t['designation'] and t['minor']:
 			out.append(t)
 	return out
+
+
+def collect_holes(model):
+	"""Diameters of Inventor Hole features (first Parameter of the feature = hole diameter)."""
+	out = []
+	try:
+		seg = model.RSeMetaData.get('PmDCSegment')
+	except Exception:
+		seg = None
+	for node in (getattr(seg, 'elementNodes', {}) or {}).values() if seg is not None else []:
+		if getattr(node, 'typeName', '') != 'Feature':
+			continue
+		props = str(node.get('properties') or '')
+		if "HoleType=" not in props:
+			continue
+		m = re.search(r"Parameter '[^']*'=([0-9.]+)mm", props)
+		if m:
+			out.append(float(m.group(1)))
+	return out
+
+
+def match_hole(diameter, tol=0.01):
+	return any(abs(d - diameter) < tol for d in HOLES)
 
 
 def match(diameter, threads=None, tol=0.01):
@@ -99,6 +123,18 @@ def make_hole(body, sketch, t, core_diameter, label=None):
 	if label:
 		h.Label = label
 	return h, ft, (std if ft else None)
+
+
+def make_plain_hole(body, sketch, diameter, label=None):
+	"""Inventor drilled hole without thread -> PartDesign::Hole, through all, exact diameter."""
+	h = body.newObject('PartDesign::Hole', 'Hole')
+	h.Profile = sketch
+	h.Threaded = False
+	h.DepthType = 'ThroughAll'
+	h.Diameter = diameter
+	if label:
+		h.Label = label
+	return h
 
 
 def to_freecad_core(doc, holes):
