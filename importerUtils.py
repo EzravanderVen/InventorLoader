@@ -1150,3 +1150,18 @@ def calcAliasname(name):
 def reshape(nums, size):
 	if size == 1: return nums
 	return [[nums[size * i + j] for j in range(size)] for i in range(len(nums) // size)]
+
+
+def decompressBlock(data):
+	"""Decompress an Inventor RSe block. Inventor <= 2023 uses zlib; Inventor 2024+ uses
+	Zstandard (magic 28 B5 2F FD). Trailing bytes after the compressed stream are ignored."""
+	if data[:4] == b'\x28\xb5\x2f\xfd':
+		try:
+			from compression import zstd           # Python >= 3.14
+			d = zstd.ZstdDecompressor()
+			return d.decompress(data)
+		except ImportError:
+			import zstandard                       # pip package for older Pythons
+			return zstandard.ZstdDecompressor().decompressobj().decompress(data)
+	import zlib
+	return zlib.decompressobj().decompress(data)

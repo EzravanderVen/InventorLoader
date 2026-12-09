@@ -321,45 +321,43 @@ def _get_property_data(section, index, s):
 	return s[begin:]
 
 def GetProperties(ole, filename):
+	"""Parse an OLE property-set stream. Tolerant of Inventor 2024+ files, whose section header
+	may carry size=0 and a property count that runs past the real entries: entries that point
+	outside the section are skipped, each property is parsed on its own, and failures only log a
+	warning (properties are metadata, never a reason to abort the import)."""
 	streampath = filename
 	if not isinstance(streampath, str):
 		streampath = '/'.join(streampath)
-	fp = ole.openstream(filename)
 	data = {}
 	try:
-		# header
-		s = fp.read(0x30)
-		magic, i = getUInt16A(s, 0, 4)
-		clsid, i = getUUID(s, i)
-		ukn1, i = getUInt32(s, i)
-		fmtid, i = getUUID(s, i)
-		offset, i = getUInt32(s, i)
-		fp.seek(offset)
-		# get section
-		s = fp.read()
-		size, i = getUInt32(s, 0)
-		# number of properties:
-		num_props, i = getUInt32(s, i)
-		num_props = min(num_props, int(len(s) / 8))
-		section, i = getUInt32A(s, i, num_props * 2)
-		i = 0
-		while (num_props>0):
-			prop_id = section[i]
-			offset = section[i+1]
-			prop_data = _get_property_data(section, i, s)
-			prop_value = _parse_property(prop_id, prop_data, offset)
-			data[prop_id] = prop_value
-			i += 2
-			num_props -= 1
+		fp = ole.openstream(filename)
+		raw = fp.read()
+		fp.close()
 	except BaseException as exc:
-		# catch exception while parsing property header, and only raise
-		# a DEFECT_INCORRECT then return an empty dict, because this is not
-		# a fatal error when parsing the whole file
-		msg = f"Error while parsing properties header in stream {repr(streampath)}: {exc}"
-		raise Exception(DEFECT_INCORRECT, msg, type(exc))
-
-	fp.close()
-
+		logWarning(f"Can't read property stream {repr(streampath)}: {exc}")
+		return data
+	try:
+		offset, _ = getUInt32(raw, 0x2C)
+		s = raw[offset:]
+		size, i = getUInt32(s, 0)
+		num_props, i = getUInt32(s, i)
+		num_props = min(num_props, max(0, (len(s) - 8) // 8))
+		pairs = []
+		for k in range(num_props):
+			prop_id, i = getUInt32(s, i)
+			prop_off, i = getUInt32(s, i)
+			if prop_off < 8 or prop_off >= len(s):
+				break   # end of the real entry table (2024+: count is too large)
+			pairs.append((prop_id, prop_off))
+		ends = sorted(set(o for _, o in pairs)) + [len(s)]
+		for prop_id, prop_off in pairs:
+			end = min(e for e in ends if e > prop_off)
+			try:
+				data[prop_id] = _parse_property(prop_id, s[prop_off:end], prop_off)
+			except BaseException as exc:
+				logWarning(f"Skipping property {prop_id} in {repr(streampath)}: {exc}")
+	except BaseException as exc:
+		logWarning(f"Error while parsing properties header in stream {repr(streampath)}: {exc}")
 	return data
 
 def _parse_property(property_id, s, offset):

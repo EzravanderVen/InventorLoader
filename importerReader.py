@@ -761,8 +761,7 @@ def ReadRSeMetaDataB(dataB, seg):
 		i = 0
 		uid, i = getUUID(dataB, i)
 		n, i = getUInt16(dataB, i)
-		z = zlib.decompressobj()
-		data = z.decompress(dataB[i:])
+		data = decompressBlock(dataB[i:])
 
 		reader.ReadSegmentData(newFile, data)
 		if (not (newFile is None)):
@@ -794,10 +793,9 @@ def ReadRSeMetaDataM(dataM, name):
 		value.val2    = 0
 		value.dat2, i = getLen32Text8(dataM, i)
 
-	bTrue, i = getBoolean(dataM, i) # should always be True!!!
+	value.compression, i = getUInt8(dataM, i) # 1 = zlib (<= 2023), 2 = zstd (2024+)
 
-	z = zlib.decompressobj()
-	data = z.decompress(dataM[i:])
+	data = decompressBlock(dataM[i:])
 
 	i = 0
 	value.arr3, i = getUInt16A(data, i, 7)
