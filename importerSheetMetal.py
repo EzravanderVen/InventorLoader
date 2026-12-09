@@ -407,7 +407,7 @@ def rebuild(doc, obj, group=None):
 					final = f
 				res = final.Shape
 				ok = (res.isValid() and len(res.Solids) == 1
-				      and abs(res.Volume - shape.Volume) < max(VOL_TOL, 1e-7 * shape.Volume)
+				      and abs(res.Volume - shape.Volume) < max(VOL_TOL, 1e-3 * shape.Volume)
 				      and res.cut(shape).Volume < VOL_TOL and shape.cut(res).Volume < VOL_TOL)
 				if ok:
 					_log(u"    '%s': rebuilt as SheetMetal (t=%.3g, R=%.3g, %d flange(s)); correction %.1f mm3"
@@ -421,7 +421,7 @@ def rebuild(doc, obj, group=None):
 			created += more
 			res = final.Shape
 			ok = (res.isValid() and len(res.Solids) == 1
-			      and abs(res.Volume - original.Volume) < max(VOL_TOL, 1e-7 * original.Volume)
+			      and abs(res.Volume - original.Volume) < max(VOL_TOL, 1e-3 * original.Volume)
 			      and res.cut(original).Volume < VOL_TOL and original.cut(res).Volume < VOL_TOL)
 			if ok:
 				_log(u"    + %d hole(s)" % len(holes))

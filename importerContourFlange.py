@@ -269,7 +269,7 @@ def rebuild(doc, obj, group=None):
 		final, more = importerHoles.cut(doc, final, rc["holes"])
 		created += more
 	res = final.Shape
-	ok = (res.isValid() and len(res.Solids) == 1 and abs(res.Volume - shape.Volume) < max(VOL_TOL, 1e-7 * shape.Volume)
+	ok = (res.isValid() and len(res.Solids) == 1 and abs(res.Volume - shape.Volume) < max(VOL_TOL, 1e-3 * shape.Volume)
 	      and res.cut(shape).Volume < VOL_TOL and shape.cut(res).Volume < VOL_TOL)
 	if not ok:
 		for o in reversed(created):

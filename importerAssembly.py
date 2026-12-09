@@ -46,7 +46,7 @@ def referencedFiles(ufrx_raw):
 	if not ufrx_raw:
 		return paths
 	for m in re.findall(rb'(?:[\x20-\x7e]\x00){5,}', ufrx_raw):
-		s = m.decode('utf-16le')
+		s = m.decode('utf-16le').strip().rstrip("'")
 		if re.search(r'\.(ipt|iam)$', s, re.I) and s not in paths:
 			paths.append(s)
 	return paths
@@ -92,12 +92,20 @@ def resolve(base, stored_paths, iam_dir):
 	"""Find the file for component `base`: same folder as the .iam, its sub-folders, then the
 	stored (possibly Windows) path."""
 	names = []
-	for p in stored_paths:
-		fn = re.split(r'[\\/]', p)[-1]
-		if os.path.splitext(fn)[0].lower() == base.lower():
-			names.append((fn, p))
+	# occurrence names may carry an instance suffix ('8125151_8' for 8125151.ipt)
+	bases = [base]
+	m = re.match(r'^(.*)_(\d+)$', base)
+	if m:
+		bases.append(m.group(1))
+	for b in bases:
+		for p in stored_paths:
+			fn = re.split(r'[\\/]', p)[-1]
+			if os.path.splitext(fn)[0].lower() == b.lower() and (fn, p) not in names:
+				names.append((fn, p))
+		if names:
+			break
 	if not names:
-		names = [(base + '.ipt', None), (base + '.iam', None)]
+		names = [(b + ext, None) for b in bases for ext in ('.ipt', '.iam')]
 	for fn, stored in names:
 		cand = os.path.join(iam_dir, fn)
 		if os.path.isfile(cand):

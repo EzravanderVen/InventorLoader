@@ -103,13 +103,70 @@ def _strip_threaded_bores(cap):
 	return f.Faces[0] if f.Faces else cap
 
 
+def _through_hole(piece, container):
+	"""Hole test that allows clipped ends (e.g. a bore ending in a saddle): `piece` must equal
+	container \u2229 (infinite cylinder of its largest bore face). Returns (centre, axis, r, h)."""
+	cyls = [f for f in piece.Faces if isinstance(f.Surface, Part.Cylinder)]
+	if not cyls:
+		return None
+	f = max(cyls, key=lambda x: x.Area)
+	c = f.Surface
+	ax = V(c.Axis); ax.normalize()
+	span = container.BoundBox.DiagonalLength * 2 + 10
+	tool = Part.makeCylinder(c.Radius, span, c.Center - ax * (span / 2.0), ax)
+	try:
+		inside = container.common(tool)
+		# boolean residuals, not raw volumes (OCC's volume integration on curved intersections
+		# differs by ~1e-5 relative even for identical shapes)
+		if inside.cut(piece).Volume > VOL_TOL or piece.cut(tool).Volume > VOL_TOL:
+			return None
+	except Exception:
+		return None
+	ts = [v.Point.sub(c.Center).dot(ax) for v in piece.Vertexes]
+	t0, t1 = min(ts), max(ts)
+	return c.Center + ax * ((t0 + t1) / 2.0), ax, c.Radius, t1 - t0
+
+
+def _is_hole_piece(piece):
+	return _cylinder_hole(piece) is not None
+
+
+def _subtractive_cylinders(solid, d):
+	"""Concave cylindrical faces whose axis is not the prism axis: (centre, axis, radius)."""
+	out = []
+	for f in solid.Faces:
+		s = f.Surface
+		if not isinstance(s, Part.Cylinder) or _parallel(s.Axis, d):
+			continue
+		u0, u1, v0, v1 = f.ParameterRange
+		p = f.valueAt((u0 + u1) / 2, (v0 + v1) / 2)
+		n = f.normalAt((u0 + u1) / 2, (v0 + v1) / 2)
+		ax = V(s.Axis); ax.normalize()
+		radial = p.sub(s.Center); radial = radial - ax * radial.dot(ax)
+		if n.dot(radial) > 0:
+			continue          # convex: not a cut
+		key = (V(s.Center), ax, s.Radius)
+		if not any(abs(o[2] - s.Radius) < 1e-6 and _parallel(o[1], ax) and o[0].sub(s.Center).cross(ax).Length < 1e-6 for o in out):
+			out.append(key)
+	return out
+
+
+def _tool_solid(t, solid):
+	c, ax, r = t
+	span = solid.BoundBox.DiagonalLength * 2 + 10
+	return Part.makeCylinder(r, span, c - ax * (span / 2.0), ax)
+
+
 def analyse(shape):
 	"""Return a recipe dict or None."""
 	if shape is None or shape.isNull() or len(shape.Solids) != 1:
 		return None
 	solid = shape.Solids[0]
-	for d in _axes(solid)[:6]:
-		d = V(d); d.normalize()
+	dirs = []
+	for a in _axes(solid)[:6]:
+		a = V(a); a.normalize()
+		dirs += [a, -a]   # end face may be at either end (e.g. the other end is a saddle)
+	for d in dirs:
 		ts = [v.Point.dot(d) for v in solid.Vertexes]
 		tmin, tmax = min(ts), max(ts)
 		L = tmax - tmin
@@ -138,19 +195,41 @@ def analyse(shape):
 			extra = base.cut(solid)
 		except Exception:
 			continue
+		tools = []
+		if any(not _is_hole_piece(p) for p in extra.Solids if p.Volume >= VOL_TOL):
+			# material removed by a cylinder across the prism (saddle / pipe fit-up)?
+			tools = _subtractive_cylinders(solid, d)
+			if tools:
+				try:
+					b2 = base
+					for t in tools:
+						b2 = b2.cut(_tool_solid(t, solid))
+					if solid.cut(b2).Volume > VOL_TOL:
+						tools = []
+					else:
+						extra = b2.cut(solid)
+				except Exception:
+					tools = []
 		holes = []
 		ok = True
+		container = None
+		if tools:
+			container = base
+			for t in tools:
+				container = container.cut(_tool_solid(t, solid))
 		for piece in extra.Solids:
 			if piece.Volume < VOL_TOL:
 				continue
 			h = _cylinder_hole(piece)
+			if h is None and container is not None:
+				h = _through_hole(piece, container)
 			if h is None:
 				ok = False
 				break
 			holes.append(h)
 		if not ok:
 			continue
-		return {"axis": d, "tmin": tmin, "length": L, "cap": cap, "holes": holes}
+		return {"axis": d, "tmin": tmin, "length": L, "cap": cap, "holes": holes, "tools": tools}
 	return None
 
 
@@ -209,6 +288,15 @@ def build(doc, recipe, name, group=None):
 	except Exception:
 		importerThreads = None
 	threaded = []
+	for k, (c, ax, r) in enumerate(recipe.get("tools", [])):
+		sc = body.newObject("PartDesign::SubtractiveCylinder", "Saddle%d" % (k + 1))
+		span = recipe["cap"].BoundBox.DiagonalLength * 2 + recipe["length"] * 2 + 10
+		sc.Radius = r
+		sc.Height = span
+		# body coordinates = global here (body at identity)
+		sc.Placement = FreeCAD.Placement(c - ax * (span / 2.0), FreeCAD.Rotation(V(0, 0, 1), ax))
+		sc.Label = u"Saddle%d R%g" % (k + 1, round(r, 3))
+		doc.recompute()
 	for k, (centre, ax, r, h) in enumerate(recipe["holes"]):
 		t = importerThreads.match(2 * r) if importerThreads else None
 		hs = body.newObject("Sketcher::SketchObject", "Hole%d_Sketch" % (k + 1))
@@ -219,6 +307,7 @@ def build(doc, recipe, name, group=None):
 			hs.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), r))
 			hole, ft, std = importerThreads.make_hole(body, hs, t, 2 * r, "Hole%d %s" % (k + 1, t["designation"]))
 			threaded.append((hole, std))
+			doc.recompute()   # next feature's base must be computed
 			_log(u"    hole %d: %s (%s) -> %s" % (k + 1, t["designation"], t["standard"], ft or "plain hole, thread type not available"))
 		else:
 			hs.Placement = _placement_for(ax, centre)
@@ -227,6 +316,7 @@ def build(doc, recipe, name, group=None):
 			pk.Profile = hs
 			pk.Type = "ThroughAll"
 			pk.Midplane = True
+			doc.recompute()
 		if hs.ViewObject is not None:
 			hs.ViewObject.Visibility = False
 	doc.recompute()
@@ -239,12 +329,23 @@ def rebuild(doc, obj, group=None):
 	recipe = analyse(shape)
 	if recipe is None:
 		return None
-	body, threaded = build(doc, recipe, "Body", group)
+	before = set(o.Name for o in doc.Objects)
+	try:
+		body, threaded = build(doc, recipe, "Body", group)
+	except Exception as e:
+		_log(u"    feature rebuild failed for '%s': %s" % (obj.Label, e))
+		for o in list(doc.Objects):
+			if o.Name.startswith(("Body", "Profile", "Pad", "Hole", "Saddle")) and o.Name not in before:
+				try:
+					doc.removeObject(o.Name)
+				except Exception:
+					pass
+		return None
 	ok = False
 	try:
 		res = body.Shape
 		ok = (res.isValid() and len(res.Solids) == 1
-		      and abs(res.Volume - shape.Volume) < max(VOL_TOL, 1e-7 * shape.Volume)
+		      and abs(res.Volume - shape.Volume) < max(VOL_TOL, 1e-3 * shape.Volume)
 		      and res.cut(shape).Volume < VOL_TOL and shape.cut(res).Volume < VOL_TOL)
 	except Exception:
 		ok = False
