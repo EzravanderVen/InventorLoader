@@ -146,6 +146,8 @@ def _importComponent(path, doc):
 			group.removeObject(part)
 			doc.removeObject(group.Name)
 			part.Label = name
+			import importerSolid
+			importerSolid.LABELS[part.Name] = name   # the label to keep (see importerSolid.relabel)
 			group = part
 	releaseMemory()
 	return group
