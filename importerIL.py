@@ -138,6 +138,15 @@ def _importComponent(path, doc):
 					group.addObject(o)
 				except Exception:
 					pass
+		# a single body/solid is the component itself: drop the wrapper group, so the part name
+		# occurs once (FreeCAD makes duplicate labels unique by counting up trailing digits!)
+		tops = [o for o in getattr(group, 'Group', []) if o.TypeId in ('PartDesign::Body', 'Part::Feature')]
+		if len(tops) == 1 and len(group.Group) == 1:
+			part = tops[0]
+			group.removeObject(part)
+			doc.removeObject(group.Name)
+			part.Label = name
+			group = part
 	releaseMemory()
 	return group
 
@@ -184,6 +193,12 @@ def _open(filename, skip = [], only = [], root = None):
 		else:
 			reader.create3dModel(root , doc)
 		adjustView(doc)
+		try:
+			import importerSolid
+			if (FreeCAD.GuiUp): FreeCADGui.updateGui()
+			importerSolid.relabel(doc)
+		except Exception:
+			pass
 	releaseMemory()
 	return
 

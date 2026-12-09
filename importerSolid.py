@@ -89,6 +89,17 @@ def addShape(doc, root, name, shape, placement=None, label=None):
 	return _recognize(doc, root, obj)
 
 
+LABELS = {}   # object name -> part label (re-applied after GUI updates, see importerIL._open)
+
+
+def relabel(doc):
+	for name, label in list(LABELS.items()):
+		o = doc.getObject(name)
+		if o is not None and o.Label != label:
+			o.Label = label
+	LABELS.clear()
+
+
 def _recognize(doc, root, obj):
 	"""Replace the imported solid by native PartDesign features when they reproduce it exactly
 	(preference Mod/InventorLoader/recognizeFeatures, default on)."""
@@ -106,4 +117,5 @@ def _recognize(doc, root, obj):
 	label = obj.Label
 	doc.removeObject(obj.Name)
 	body.Label = label
+	LABELS[body.Name] = label
 	return body

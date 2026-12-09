@@ -166,13 +166,14 @@ def _addStep(group, doc, name, stepfile):
 	shape = Part.read(stepfile)
 	shape, report = makeSolids(shape)
 	logInfo(u"    STEP: %(solids)d solid(s), %(open_shells)d open shell(s), %(fixed)d fixed" % report)
-	label = group.Label if group is not None else doc.Label   # part (file) name
+	label = (group.Label if group is not None else doc.Label).lstrip('_')   # part (file) name
 	solids = shape.Solids if shape.Solids else []
 	if solids and not report["open_shells"] and len(solids) > 1:
 		for k, so in enumerate(solids):
 			o = addShape(doc, group, "%s_%d" % (name, k + 1), so, label="%s_%d" % (label, k + 1))
 	else:
 		o = addShape(doc, group, name, shape, label=label)
+		o.Label = label
 
 def convertModel(group, docName):
 	"""STEP strategy: ACIS -> STEP -> OCC reader (no GUI importer), then sew/close into solids."""
