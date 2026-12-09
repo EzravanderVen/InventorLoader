@@ -72,6 +72,17 @@ Open:
 - STEP-derived parts whose ACIS→STEP conversion crashes OCC (9103395): try the SAT route for that
   body in the helper process as a second chance.
 
+## Upstream issues (github.com/jmplonka/InventorLoader, checked 2026-12-09)
+Tested with the attached files (original master vs this branch, default import):
+- #95, #90, #85: master crashes (SAT) / gives one open shell (STEP); branch: one valid solid. **Resolved.**
+- #83: master crashes / 12 open shells; branch: no crash, 5 valid solids, main body still open
+  (ACIS→STEP gaps) - **improved, not resolved**.
+Addressed by this branch, not re-tested with the reporter's file: #52 (.iam import), #80 / #59 (crashes:
+crash-safe STEP reading), #70 (untrimmed faces now fall back to STEP), #92 (ezdxf: installed by hand).
+Still open and related: #91 / #108 (dependency installer; fix: pip --target AdditionalPythonPackages,
+list deps in package.xml), #43 (sketch constraints), #89 (Inventor 2009), #71 (GFA hang: needs a timeout),
+#109 (native mode). Upstream maintainer inactive since 2025 (#114).
+
 ## Related open items
 - Flanges on flanges for parts that are **not** a single contour flange (e.g. a face plus edge
   flanges on several levels): `importerSheetMetal` handles only flanges attached to the base
