@@ -61,6 +61,17 @@ is no cosmetic-thread display in 3D. In TechDraw, add a cosmetic thread or hole 
 properties. Only through-holes are handled (blind holes, counterbores and countersinks in sheet metal
 are not). Tested on modified copies of P_0013/P_0015; real Inventor test parts are still needed.
 
+## Test round 2 (test_data, 2026-12-09) – done and open
+Done: saddle cuts (PartDesign::SubtractiveCylinder), end face at either end, threaded holes in
+PartDesign parts with several holes, exactness via boolean differences, '8125151_8' → 8125151.ipt.
+Open:
+- **Tube & Pipe** (skipped by user request): map run occurrences ("Route 02", "Pipe Segment 7") to
+  files by the occurrence → document-descriptor reference instead of by name; bent pipe segments
+  (sweep along a route) need a Sweep/Pipe recognizer; route .ipt files only contain sketches.
+- **Occurrence → file mapping by reference**, generally: today it's by name with a suffix fallback.
+- STEP-derived parts whose ACIS→STEP conversion crashes OCC (9103395): try the SAT route for that
+  body in the helper process as a second chance.
+
 ## Related open items
 - Flanges on flanges for parts that are **not** a single contour flange (e.g. a face plus edge
   flanges on several levels): `importerSheetMetal` handles only flanges attached to the base
