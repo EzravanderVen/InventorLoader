@@ -298,6 +298,13 @@ def create3dModel(root, doc):
 			logInfo(u"    thread: %s (%s), core %s mm" % (t['designation'], t['standard'], t['minor']))
 	except Exception as e:
 		logWarning(u"    can't read thread definitions: %s" % e)
+	try:
+		import importerContourFlange
+		importerContourFlange.FEATURES = importerContourFlange.collect(getModel())
+		for f in importerContourFlange.FEATURES:
+			logInfo(u"    contour flange: %s, sketch lines %s mm" % (f['name'], f['lengths']))
+	except Exception as e:
+		logWarning(u"    can't read contour flanges: %s" % e)
 	if (strategy == STRATEGY_NATIVE):
 		creator = FreeCADImporter()
 		creator.importModel(root)

@@ -107,18 +107,15 @@ def _recognize(doc, root, obj):
 	if not prm.GetBool("recognizeFeatures", True):
 		return obj
 	body = None
-	try:   # sheet metal first: SheetMetal features can be unfolded (flat pattern)
-		import importerSheetMetal
-		body = importerSheetMetal.rebuild(doc, obj, root)
-	except Exception as e:
-		logWarning(u"    sheet-metal recognition failed for '%s': %s" % (obj.Label, e))
-		body = None
-	if body is None:
+	# order: contour flange (as Inventor models it) -> base + flanges -> prismatic PartDesign
+	for modname in ('importerContourFlange', 'importerSheetMetal', 'importerRecognize'):
+		if body is not None:
+			break
 		try:
-			import importerRecognize
-			body = importerRecognize.rebuild(doc, obj, root)
+			mod = __import__(modname)
+			body = mod.rebuild(doc, obj, root)
 		except Exception as e:
-			logWarning(u"    feature recognition failed for '%s': %s" % (obj.Label, e))
+			logWarning(u"    %s failed for '%s': %s" % (modname, obj.Label, e))
 			body = None
 	if body is None:
 		return obj

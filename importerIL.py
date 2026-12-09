@@ -154,6 +154,7 @@ def _importComponent(path, doc):
 				# feature chain (e.g. SheetMetal BaseBend + flanges): keep the group for the
 				# intermediate features, the final feature carries the part name and is linked
 				group.Label = name + " (features)"
+				importerSolid.LABELS[group.Name] = name + " (features)"
 			part.Label = name
 			importerSolid.LABELS[part.Name] = name   # the label to keep (see importerSolid.relabel)
 			group = part
