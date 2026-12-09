@@ -6,7 +6,8 @@ Collection of classes necessary to read and analyse Autodesk (R) Invetor (R) fil
 '''
 
 import os, FreeCAD, Part, ImportGui, io
-from importerUtils   import logInfo, logAlways, chooseImportStrategyAcis, STRATEGY_SAT, STRATEGY_NATIVE, STRATEGY_STEP, setDumpFolder, getDumpFolder
+from importerSolid import makeSolids, addShape
+from importerUtils   import logInfo, logWarning, logAlways, chooseImportStrategyAcis, STRATEGY_SAT, STRATEGY_NATIVE, STRATEGY_STEP, setDumpFolder, getDumpFolder
 from Acis2Step       import export
 from Acis            import TAG_ENTITY_REF, getReader, setReader, AcisReader, createEntity, init
 
@@ -47,31 +48,31 @@ def setCurrentColor(entity):
 
 def createBody(root, name, shape, transform):
 	if (shape is not None):
-		body = FreeCAD.ActiveDocument.addObject("Part::Feature", name)
-		if (root is not None):
-			root.addObject(body)
-		body.Shape = shape
-		if (transform is not None):
-			body.Placement = transform.getPlacement()
+		shape, report = makeSolids(shape)
+		placement = transform.getPlacement() if (transform is not None) else None
+		addShape(FreeCAD.ActiveDocument, root, name, shape, placement)
+		return report
+	return None
 
 def buildFaces(shells, root, name, transform):
 	faces = []
 
 	for shell in shells:
 		for face in shell.getFaces():
-			surface = face.build()
+			try:
+				surface = face.build()
+			except Exception as e:
+				logWarning(u"    face %s not built: %s" % (getattr(face, 'index', '?'), e))
+				surface = None
 			if (surface):
-				faces.append(surface)
+				faces.extend(surface.Faces if hasattr(surface, 'Faces') else [surface])
 		for wire in shell.getWires():
 			buildWire(root, wire, transform)
 
 	if (len(faces) > 0):
-		try:
-			createBody(root, name, Part.Shell(faces), transform)
-		except Exception as e:
-			logAlways(e)
-			for face in faces:
-				createBody(root, name, face, transform)
+		report = createBody(root, name, Part.Compound(faces), transform)
+		if report is not None and (report["open_shells"] or report["invalid"]):
+			_failedLumps.append(name)
 	return
 
 def buildWires(coedges, root, name, transform):
@@ -134,19 +135,42 @@ def resolveNodes(acis):
 
 	return bodies
 
+_failedLumps = []
+
 def importModel(root):
+	"""SAT strategy: build faces directly. If a lump cannot be closed into a valid solid, the
+	whole body set is converted through STEP instead (more robust), so no broken geometry is shown."""
+	global _failedLumps
+	_failedLumps = []
 	acis = getReader()
 	bodies = resolveNodes(acis)
+	doc = FreeCAD.ActiveDocument
+	before = set(o.Name for o in doc.Objects)
 	for body in bodies:
 		buildBody(root, body)
+	if _failedLumps:
+		logWarning(u"    %d lump(s) not closed via SAT (%s) - using STEP conversion" % (len(_failedLumps), ", ".join(_failedLumps[:5])))
+		for n in [o.Name for o in doc.Objects if o.Name not in before and o.TypeId == "Part::Feature"]:
+			doc.removeObject(n)
+		convertModel(root, doc.Name)
 	return
 
 def convertModel(group, docName):
+	"""STEP strategy: ACIS -> STEP -> OCC reader (no GUI importer), then sew/close into solids."""
 	acis = getReader()
 	bodies = resolveNodes(acis)
 
 	stepfile = export(acis.name, acis.header, bodies)
-	ImportGui.insert(stepfile, docName)
+	doc = FreeCAD.getDocument(docName)
+	shape = Part.read(stepfile)
+	shape, report = makeSolids(shape)
+	logInfo(u"    STEP: %(solids)d solid(s), %(open_shells)d open shell(s), %(fixed)d fixed" % report)
+	solids = shape.Solids if shape.Solids else []
+	if solids and not report["open_shells"] and len(solids) > 1:
+		for k, so in enumerate(solids):
+			addShape(doc, group, "%s_%d" % (acis.name, k + 1), so)
+	else:
+		addShape(doc, group, acis.name, shape)
 
 def readText(fileName):
 	global _fileName

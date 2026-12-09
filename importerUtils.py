@@ -166,7 +166,7 @@ STRATEGY_NATIVE = 1
 STRATEGY_STEP   = 2
 STRATEGY_CANCEL = -1
 
-__strategy__ = __prmPrefIL__.GetInt("strategy", STRATEGY_SAT)
+__strategy__ = __prmPrefIL__.GetInt("strategy", STRATEGY_STEP)  # STEP: most robust geometry path
 
 IS_CELL_REF = re.compile('^[a-z](\\d+)?$', re.IGNORECASE)
 IS_BETA     = re.compile('^.* Beta(\\d+) .*$', re.IGNORECASE)

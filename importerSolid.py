@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+'''
+importerSolid.py
+Turn imported B-rep data (faces / shells / STEP compounds) into valid FreeCAD solids, and keep
+invalid geometry away from the 3D view (OCC's mesher can segfault on broken faces).
+'''
+import FreeCAD, Part
+from importerUtils import logInfo, logWarning
+
+SEW_TOLERANCE = 1e-3  # mm (Inventor/ACIS data is exact to ~1e-6; 1 um closes rounding gaps)
+
+
+def _orient(solid):
+	if solid.Volume < 0:
+		solid.reverse()
+	return solid
+
+
+def makeSolids(shape, tol=SEW_TOLERANCE):
+	"""Return (shape, report). Solids already in `shape` are kept (fixed if needed); free faces and
+	shells are sewn, closed shells become solids. Anything that cannot be closed stays a shell and is
+	reported. The result is a single solid, a compound of solids, or (fallback) the sewn shells."""
+	report = {"solids": 0, "open_shells": 0, "fixed": 0, "invalid": 0}
+	if shape is None or shape.isNull():
+		return shape, report
+	solids = []
+	for so in shape.Solids:
+		if not so.isValid():
+			so = so.copy(); so.fix(tol, tol, tol); report["fixed"] += 1
+		solids.append(_orient(so))
+	# faces that do not belong to a solid
+	loose = []
+	if solids:
+		owned = set()
+		for so in solids:
+			for f in so.Faces:
+				owned.add(f.hashCode())
+		loose = [f for f in shape.Faces if f.hashCode() not in owned]
+	else:
+		loose = list(shape.Faces)
+	open_shells = []
+	if loose:
+		sewn = Part.Shape(Part.Compound(loose)).copy()
+		try:
+			sewn.sewShape(tol)
+		except Exception as e:
+			logWarning(u"    sewing failed: %s" % e)
+		shells = sewn.Shells or [Part.Shell(sewn.Faces)]
+		for sh in shells:
+			if sh.isClosed():
+				try:
+					so = _orient(Part.Solid(sh))
+					if not so.isValid():
+						so.fix(tol, tol, tol); report["fixed"] += 1
+					if so.isValid():
+						solids.append(so)
+						continue
+				except Exception as e:
+					logWarning(u"    shell -> solid failed: %s" % e)
+			open_shells.append(sh)
+	report["solids"] = len(solids)
+	report["open_shells"] = len(open_shells)
+	parts = solids + open_shells
+	if not parts:
+		return shape, report
+	result = parts[0] if len(parts) == 1 else Part.Compound(parts)
+	if not result.isValid():
+		report["invalid"] = 1
+	return result, report
+
+
+def addShape(doc, root, name, shape, placement=None):
+	"""Create a Part::Feature for `shape`. Invalid shapes are added hidden (so the GUI never
+	tessellates them) and logged, instead of crashing FreeCAD."""
+	obj = doc.addObject("Part::Feature", name)
+	if root is not None:
+		root.addObject(obj)
+	valid = shape.isValid()
+	if not valid and obj.ViewObject is not None:
+		obj.ViewObject.Visibility = False   # set before Shape: no tessellation of bad faces
+	obj.Shape = shape
+	if placement is not None:
+		obj.Placement = placement
+	if not valid:
+		logWarning(u"    '%s' has invalid geometry - hidden; check with Part > Check geometry" % name)
+	return obj

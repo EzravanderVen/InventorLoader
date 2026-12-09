@@ -192,6 +192,7 @@ def read(ole):
 		name = fname[-1]
 		if (name == 'UFRxDoc'):
 			ufrxDoc = ole.openstream(fname).read()
+			getModel().UFRxDocRaw = ufrxDoc   # used by importerAssembly to find referenced files
 #			getModel().UFRxDoc = importerUFRxDoc.read(ufrxDoc)
 			handled[PrintableName(fname)] = True
 		elif (name.startswith('\x05')):

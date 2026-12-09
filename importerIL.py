@@ -102,6 +102,45 @@ def adjustView(doc):
 		c.pointAt( o, u )
 		FreeCADGui.SendMsgToActiveView("ViewFit")
 
+def _assemblyInfo(filename):
+	"""For .iam files: collect occurrences/positions while the parsed model is still loaded."""
+	if (not filename.lower().endswith('.iam')):
+		return None
+	try:
+		import importerAssembly
+		model = importerClasses.getModel()
+		return importerAssembly.collect(model, getattr(model, 'UFRxDocRaw', None))
+	except Exception as e:
+		logWarning(u"    can't read assembly structure: %s" % e)
+		return None
+
+def _importComponent(path, doc):
+	"""Import one referenced component into doc, return its container."""
+	before = set(o.Name for o in doc.Objects)
+	if (path.lower().endswith('.iam')):
+		reader = read(path)
+		info = _assemblyInfo(path)
+		releaseMemory()
+		if (info):
+			import importerAssembly
+			return importerAssembly.build(doc, info, path, _importComponent)
+		return None
+	reader = read(path)
+	group = None
+	if (reader is not None):
+		name = decode(os.path.splitext(os.path.basename(path))[0])
+		group = insertGroup(name)
+		reader.create3dModel(group, doc)
+		# objects created outside the group (e.g. PartDesign bodies of the native strategy)
+		for o in doc.Objects:
+			if o.Name not in before and o is not group and not o.InList and hasattr(group, 'addObject'):
+				try:
+					group.addObject(o)
+				except Exception:
+					pass
+	releaseMemory()
+	return group
+
 def insert(filename, docname, skip = [], only = [], root = None):
 	'''
 	opens an Autodesk Inventor file in the current document
@@ -111,13 +150,18 @@ def insert(filename, docname, skip = [], only = [], root = None):
 		if (isFileValid(filename)):
 			logAlways(u"Importing: %s", filename)
 			reader = read(filename)
-			if (reader is not None):
+			info = _assemblyInfo(filename)
+			if (info):
+				releaseMemory()
+				import importerAssembly
+				importerAssembly.build(doc, info, filename, _importComponent)
+			elif (reader is not None):
 				name = os.path.splitext(os.path.basename(filename))[0]
 				name = decode(name)
 				group = insertGroup(name)
 				reader.create3dModel(group, doc)
 			releaseMemory()
-			FreeCADGui.SendMsgToActiveView("ViewFit")
+			if (FreeCAD.GuiUp): FreeCADGui.SendMsgToActiveView("ViewFit")
 	else:
 		_open(filename, skip, only, root)
 	logInfo(u"DONE!")
@@ -125,6 +169,7 @@ def insert(filename, docname, skip = [], only = [], root = None):
 
 def _open(filename, skip = [], only = [], root = None):
 	reader = read(filename)
+	info = _assemblyInfo(filename)
 	if (reader is not None):
 		name = os.path.splitext(os.path.basename(filename))[0]
 		doc = FreeCAD.newDocument(decode(name))
@@ -132,7 +177,12 @@ def _open(filename, skip = [], only = [], root = None):
 		doc.CreatedBy = getAuthor()
 		doc.LastModifiedBy = getLastModifiedBy()
 		doc.Comment = getComment()
-		reader.create3dModel(root , doc)
+		if (info):
+			releaseMemory()
+			import importerAssembly
+			importerAssembly.build(doc, info, filename, _importComponent)
+		else:
+			reader.create3dModel(root , doc)
 		adjustView(doc)
 	releaseMemory()
 	return
