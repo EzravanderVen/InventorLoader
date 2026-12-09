@@ -140,13 +140,21 @@ def _importComponent(path, doc):
 					pass
 		# a single body/solid is the component itself: drop the wrapper group, so the part name
 		# occurs once (FreeCAD makes duplicate labels unique by counting up trailing digits!)
-		tops = [o for o in getattr(group, 'Group', []) if o.TypeId in ('PartDesign::Body', 'Part::Feature')]
-		if len(tops) == 1 and len(group.Group) == 1:
-			part = tops[0]
-			group.removeObject(part)
-			doc.removeObject(group.Name)
+		import importerSolid
+		members = list(getattr(group, 'Group', []))
+		finals = [o for o in members if o.Name in importerSolid.LABELS]
+		if not finals:
+			finals = [o for o in members if o.TypeId in ('PartDesign::Body', 'Part::Feature')]
+		if len(finals) == 1:
+			part = finals[0]
+			if len(members) == 1:
+				group.removeObject(part)
+				doc.removeObject(group.Name)
+			else:
+				# feature chain (e.g. SheetMetal BaseBend + flanges): keep the group for the
+				# intermediate features, the final feature carries the part name and is linked
+				group.Label = name + " (features)"
 			part.Label = name
-			import importerSolid
 			importerSolid.LABELS[part.Name] = name   # the label to keep (see importerSolid.relabel)
 			group = part
 	releaseMemory()

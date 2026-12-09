@@ -106,12 +106,20 @@ def _recognize(doc, root, obj):
 	prm = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/InventorLoader")
 	if not prm.GetBool("recognizeFeatures", True):
 		return obj
-	try:
-		import importerRecognize
-		body = importerRecognize.rebuild(doc, obj, root)
+	body = None
+	try:   # sheet metal first: SheetMetal features can be unfolded (flat pattern)
+		import importerSheetMetal
+		body = importerSheetMetal.rebuild(doc, obj, root)
 	except Exception as e:
-		logWarning(u"    feature recognition failed for '%s': %s" % (obj.Label, e))
+		logWarning(u"    sheet-metal recognition failed for '%s': %s" % (obj.Label, e))
 		body = None
+	if body is None:
+		try:
+			import importerRecognize
+			body = importerRecognize.rebuild(doc, obj, root)
+		except Exception as e:
+			logWarning(u"    feature recognition failed for '%s': %s" % (obj.Label, e))
+			body = None
 	if body is None:
 		return obj
 	label = obj.Label
