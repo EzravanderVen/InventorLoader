@@ -69,10 +69,12 @@ def makeSolids(shape, tol=SEW_TOLERANCE):
 	return result, report
 
 
-def addShape(doc, root, name, shape, placement=None):
+def addShape(doc, root, name, shape, placement=None, label=None):
 	"""Create a Part::Feature for `shape`. Invalid shapes are added hidden (so the GUI never
 	tessellates them) and logged, instead of crashing FreeCAD."""
 	obj = doc.addObject("Part::Feature", name)
+	if label:
+		obj.Label = label
 	if root is not None:
 		root.addObject(obj)
 	valid = shape.isValid()
@@ -83,4 +85,25 @@ def addShape(doc, root, name, shape, placement=None):
 		obj.Placement = placement
 	if not valid:
 		logWarning(u"    '%s' has invalid geometry - hidden; check with Part > Check geometry" % name)
-	return obj
+		return obj
+	return _recognize(doc, root, obj)
+
+
+def _recognize(doc, root, obj):
+	"""Replace the imported solid by native PartDesign features when they reproduce it exactly
+	(preference Mod/InventorLoader/recognizeFeatures, default on)."""
+	prm = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/InventorLoader")
+	if not prm.GetBool("recognizeFeatures", True):
+		return obj
+	try:
+		import importerRecognize
+		body = importerRecognize.rebuild(doc, obj, root)
+	except Exception as e:
+		logWarning(u"    feature recognition failed for '%s': %s" % (obj.Label, e))
+		body = None
+	if body is None:
+		return obj
+	label = obj.Label
+	doc.removeObject(obj.Name)
+	body.Label = label
+	return body

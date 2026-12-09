@@ -247,6 +247,9 @@ def DSURF(c, u, v): return c.parameter(u, v)
 
 def vec2sat(v): return u"%s %s %s" %(v.x, v.y, v.z)
 
+
+FACE_FAILURES = [0]  # faces that could not be trimmed (importerSAT falls back to STEP)
+
 class Law(object):
 	# Laws:
 	#	trigonometric:
@@ -1812,14 +1815,14 @@ class Face(Topology):
 						faces = elements[0]
 						if (len(faces) == 0):
 							logWarning("Can't apply wires for face (no elements) for %s" %(self._surface))
-							self.shape = surface
+							FACE_FAILURES[0] += 1
+							self.shape = None   # untrimmed surface would crash the mesher
 						else:
 							self.shape = eliminateOuterFaces(faces, edges)
 							if (self.shape is None):
 								# edges can be empty because not all edges can be created right now :(
 								logWarning("Can't apply wires for face %s!" %(surface.Surface))
-								for f in faces:
-									Part.show(f, "Face-%d" %(self.record.index))
+								FACE_FAILURES[0] += 1   # caller falls back to the STEP route
 					else:
 						self.shape = surface
 		return self.shape

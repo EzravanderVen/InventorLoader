@@ -7,6 +7,7 @@ Collection of classes necessary to read and analyse Autodesk (R) Invetor (R) fil
 
 import os, FreeCAD, Part, ImportGui, io
 from importerSolid import makeSolids, addShape
+import Acis
 from importerUtils   import logInfo, logWarning, logAlways, chooseImportStrategyAcis, STRATEGY_SAT, STRATEGY_NATIVE, STRATEGY_STEP, setDumpFolder, getDumpFolder
 from Acis2Step       import export
 from Acis            import TAG_ENTITY_REF, getReader, setReader, AcisReader, createEntity, init
@@ -56,6 +57,7 @@ def createBody(root, name, shape, transform):
 
 def buildFaces(shells, root, name, transform):
 	faces = []
+	failures_before = Acis.FACE_FAILURES[0]
 
 	for shell in shells:
 		for face in shell.getFaces():
@@ -69,6 +71,9 @@ def buildFaces(shells, root, name, transform):
 		for wire in shell.getWires():
 			buildWire(root, wire, transform)
 
+	if (Acis.FACE_FAILURES[0] > failures_before):
+		_failedLumps.append(name)   # untrimmed faces: don't show anything, use STEP instead
+		return
 	if (len(faces) > 0):
 		report = createBody(root, name, Part.Compound(faces), transform)
 		if report is not None and (report["open_shells"] or report["invalid"]):
@@ -139,11 +144,13 @@ _failedLumps = []
 
 def importModel(root):
 	"""SAT strategy: build faces directly. If a lump cannot be closed into a valid solid, the
-	whole body set is converted through STEP instead (more robust), so no broken geometry is shown."""
+	STEP conversion (written *before* building, since building modifies the ACIS entities) is used
+	instead, so no broken geometry is shown."""
 	global _failedLumps
 	_failedLumps = []
 	acis = getReader()
 	bodies = resolveNodes(acis)
+	stepfile = export(acis.name, acis.header, bodies)
 	doc = FreeCAD.ActiveDocument
 	before = set(o.Name for o in doc.Objects)
 	for body in bodies:
@@ -152,25 +159,27 @@ def importModel(root):
 		logWarning(u"    %d lump(s) not closed via SAT (%s) - using STEP conversion" % (len(_failedLumps), ", ".join(_failedLumps[:5])))
 		for n in [o.Name for o in doc.Objects if o.Name not in before and o.TypeId == "Part::Feature"]:
 			doc.removeObject(n)
-		convertModel(root, doc.Name)
+		_addStep(group=root, doc=doc, name=acis.name, stepfile=stepfile)
 	return
+
+def _addStep(group, doc, name, stepfile):
+	shape = Part.read(stepfile)
+	shape, report = makeSolids(shape)
+	logInfo(u"    STEP: %(solids)d solid(s), %(open_shells)d open shell(s), %(fixed)d fixed" % report)
+	label = group.Label if group is not None else doc.Label   # part (file) name
+	solids = shape.Solids if shape.Solids else []
+	if solids and not report["open_shells"] and len(solids) > 1:
+		for k, so in enumerate(solids):
+			o = addShape(doc, group, "%s_%d" % (name, k + 1), so, label="%s_%d" % (label, k + 1))
+	else:
+		o = addShape(doc, group, name, shape, label=label)
 
 def convertModel(group, docName):
 	"""STEP strategy: ACIS -> STEP -> OCC reader (no GUI importer), then sew/close into solids."""
 	acis = getReader()
 	bodies = resolveNodes(acis)
-
 	stepfile = export(acis.name, acis.header, bodies)
-	doc = FreeCAD.getDocument(docName)
-	shape = Part.read(stepfile)
-	shape, report = makeSolids(shape)
-	logInfo(u"    STEP: %(solids)d solid(s), %(open_shells)d open shell(s), %(fixed)d fixed" % report)
-	solids = shape.Solids if shape.Solids else []
-	if solids and not report["open_shells"] and len(solids) > 1:
-		for k, so in enumerate(solids):
-			addShape(doc, group, "%s_%d" % (acis.name, k + 1), so)
-	else:
-		addShape(doc, group, acis.name, shape)
+	_addStep(group, FreeCAD.getDocument(docName), acis.name, stepfile)
 
 def readText(fileName):
 	global _fileName

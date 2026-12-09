@@ -291,6 +291,13 @@ def resolveLinks():
 
 def create3dModel(root, doc):
 	strategy = getStrategy()
+	try:
+		import importerThreads
+		importerThreads.THREADS = importerThreads.collect(getModel())
+		for t in importerThreads.THREADS:
+			logInfo(u"    thread: %s (%s), core %s mm" % (t['designation'], t['standard'], t['minor']))
+	except Exception as e:
+		logWarning(u"    can't read thread definitions: %s" % e)
 	if (strategy == STRATEGY_NATIVE):
 		creator = FreeCADImporter()
 		creator.importModel(root)
