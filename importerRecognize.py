@@ -305,7 +305,7 @@ def build(doc, recipe, name, group=None):
 			# sketch on the hole's end, normal pointing out: the Hole drills back through all
 			hs.Placement = _placement_for(ax, centre + ax * (h / 2.0))
 			hs.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), r))
-			hole, ft, std = importerThreads.make_hole(body, hs, t, 2 * r, "Hole%d %s" % (k + 1, t["designation"]))
+			hole, ft, std = importerThreads.make_hole(body, hs, t, 2 * r, "Hole%d (%s)" % (k + 1, t["designation"]))
 			threaded.append((hole, std))
 			doc.recompute()   # next feature's base must be computed
 			_log(u"    hole %d: %s (%s) -> %s" % (k + 1, t["designation"], t["standard"], ft or "plain hole, thread type not available"))

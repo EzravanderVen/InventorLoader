@@ -88,7 +88,7 @@ def cut(doc, base, holes, name="Body"):
 		cy.Placement = FreeCAD.Placement(c - ax * (h / 2.0 + 1.0), FreeCAD.Rotation(V(0, 0, 1), ax))
 		t = importerThreads.match(2 * r) if importerThreads else None
 		if t:
-			cy.Label = u"Hole%d %s" % (k + 1, t["designation"])
+			cy.Label = u"Hole%d (%s)" % (k + 1, t["designation"])
 			cy.addProperty("App::PropertyString", "InventorThread", "Inventor", "Thread as defined in Inventor")
 			cy.InventorThread = "%s (%s)" % (t["designation"], t["standard"])
 			cy.addProperty("App::PropertyLength", "InventorCoreDiameter", "Inventor", "Core diameter modelled in Inventor")
