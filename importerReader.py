@@ -5,7 +5,7 @@ importerReader.py:
 Simple approach to read/analyse Autodesk (R) Invetor (R) files.
 '''
 
-import zlib, codecs, xlrd, importerOle10Nateive
+import zlib, codecs, importerOle10Nateive
 from importerClasses     import *
 from importerSegment     import SegmentReader
 from importerApp         import AppReader
@@ -24,7 +24,6 @@ from importerSheetDL     import SheetDlReader
 from importerSheetSM     import SheetSmReader
 from importerResults     import ResultReader
 from importerUtils       import *
-from xlutils.copy        import copy
 
 __author__     = 'Jens M. Plonka'
 __copyright__  = 'Copyright 2018, Germany'
@@ -254,10 +253,14 @@ def ReadProtein(data):
 def ReadWorkbook(data, name, stream):
 	dumpFolder = getDumpFolder()
 	if (dumpFolder):
-		##create a new Spreadsheet in new document
-		wbk = xlrd.book.open_workbook_xls(file_contents=data, formatting_info=True)
-		xls = copy(wbk)
-		xls.save(f"{dumpFolder}/{name}.xls")
+		# debug dump of the embedded Excel table - only if xlrd/xlutils happen to be installed
+		try:
+			import xlrd
+			from xlutils.copy import copy
+			wbk = xlrd.book.open_workbook_xls(file_contents=data, formatting_info=True)
+			copy(wbk).save(f"{dumpFolder}/{name}.xls")
+		except Exception:
+			pass
 	return len(data)
 
 def ReadOle10Native(stream, fnames):

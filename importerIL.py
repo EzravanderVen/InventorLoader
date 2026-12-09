@@ -5,7 +5,7 @@ importer.py:
 Collection of 3D Mesh importers
 '''
 
-import os, sys, FreeCAD, FreeCADGui, importerSAT, importerDXF, Import_IPT, importerF3D
+import os, sys, FreeCAD, FreeCADGui, importerSAT, Import_IPT
 import Acis, importerClasses
 from importerUtils   import canImport, logInfo, logWarning, logError, logAlways, getAuthor, getComment, getLastModifiedBy, setThumbnail
 from olefile         import isOleFile
@@ -49,6 +49,7 @@ def read(filename):
 		if (importerSAT.readBinary(filename)):
 			return importerSAT
 	elif (ext == '.dxf'):
+		import importerDXF
 		if (importerDXF.read(filename)):
 			return importerDXF
 	elif (ext == '.iam'):
@@ -67,6 +68,7 @@ def read(filename):
 			if (Import_IPT.read(ole)):
 				return Import_IPT
 	elif (ext == '.f3d'):
+		import importerF3D
 		if (importerF3D.read(filename)):
 			return importerF3D
 	return None

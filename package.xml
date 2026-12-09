@@ -26,10 +26,10 @@
 <depend>Part</depend>
 <depend>Draft</depend>
 <depend>Sketcher</depend>
-<depend>SheetMetal Workbench</depend>
-<depend>olefile</depend>
-<depend>xlrd</depend>
-<depend>xlwt</depend>
-<depend>xlutils</depend>
-<depend>ezdxf</depend>
+<depend optional="true">SheetMetal</depend>
+<depend type="python">olefile</depend>
+<depend type="python" optional="true">ezdxf</depend>
+<depend type="python" optional="true">xlrd</depend>
+<depend type="python" optional="true">xlwt</depend>
+<depend type="python" optional="true">xlutils</depend>
 </package>

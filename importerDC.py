@@ -9,7 +9,7 @@ The importer can read files from Autodesk (R) Invetor (R) Inventro V2010 on. Old
 from importerEeData         import EeDataReader
 from importerUtils          import *
 from importerClasses        import Tolerances, Functions, VAL_UINT8, VAL_UINT16, VAL_UINT32, VAL_REF, VAL_STR16, VAL_ENUM
-from xlrd                   import open_workbook
+import importerDeps
 import importerSegNode, re
 
 __author__     = "Jens M. Plonka"
@@ -7333,7 +7333,9 @@ class DCReader(EeDataReader):
 					xls.write(buffer)
 					node.set('filename', filename, None)
 					try:
-						node.set('workbook', open_workbook(file_contents=buffer), None)
+						xlrd = importerDeps.optional('xlrd', 'needed to read embedded Excel tables')
+						if xlrd is not None:
+							node.set('workbook', xlrd.open_workbook(file_contents=buffer), None)
 					except Exception as ex:
 						logWarning("Can't read Excel-Workbook '%s' - %s!", filename, ex)
 			# logInfo(u"    INFO - found workbook: stored as %s!", filename)

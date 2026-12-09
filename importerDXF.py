@@ -5,8 +5,7 @@ import io, os
 from importerUtils import setDumpFolder, getDumpFolder, chooseImportStrategyAcis, STRATEGY_SAT, STRATEGY_STEP, STRATEGY_NATIVE
 from importerSAT   import dumpSat, importModel, convertModel
 from Acis          import setReader, AcisReader
-from ezdxf         import readfile
-from ezdxf.entities.acis import Solid3d
+import importerDeps
 
 _3dSolids = []
 
@@ -43,7 +42,10 @@ def read(filename):
 	i         = 0
 
 	setDumpFolder(filename)
-	doc = readfile(filename)
+	ezdxf = importerDeps.optional('ezdxf', 'needed to import 3D solids from DXF files')
+	if ezdxf is None:
+		return False
+	doc = ezdxf.readfile(filename)
 	for entry in doc.entities:
 		if (__is_binary__(entry)):
 			__read_binary__(entry.sab, '%s_%d' %(name, i))

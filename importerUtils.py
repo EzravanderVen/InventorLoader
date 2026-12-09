@@ -10,6 +10,7 @@ from PySide.QtCore     import *
 from PySide.QtGui      import *
 from struct            import Struct, unpack_from, pack
 from FreeCAD           import Vector as VEC, Console, ParamGet
+import importerDeps; importerDeps.ensure_olefile()   # bundled olefile if not installed
 from olefile           import OleFileIO
 from importerConstants import ENCODING_FS, CENTER
 
