@@ -1,5 +1,8 @@
 # IPT file
 
+> See DEVELOPMENT_NOTES.md for open items of the 2026-12 improvements (e.g. contour flanges with arcs/splines).
+
+
 ## Missing Features
 	* SheetMetal
 		* add (Cosmetic-)Bend, (Re-)Fold, Hem, Face (Delete, Draft, Move, Replace), Corner (Chamfer, Round), (Contour-, Lofted-)Flange

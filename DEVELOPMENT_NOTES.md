@@ -1,0 +1,63 @@
+# Development notes (branch `improvements-2026-12`)
+
+Open items for the Inventor → native FreeCAD recognition. Each note says what happens today,
+where the code is, and how to pick it up.
+
+## Contour flanges with arcs or splines in the sketch (parked 2026-12-09)
+
+**Status:** not needed yet. Pick it up when there is a real Inventor test part.
+
+**What Inventor allows:** a contour flange sketch is an open profile. Besides straight lines it may
+contain arcs (tangent or not) and splines. Inventor gives the profile the plate thickness, puts
+the bend radius on sharp line–line corners, and extrudes it over a length (or "to"/"from–to").
+
+**What the plugin does today** (`importerContourFlange.py`):
+- `_sharp_polyline()` accepts only **lines plus bend arcs**. A bend arc is an arc whose radius
+  is R or R+T between two lines, and it is turned back into a sharp corner. Any other arc, any
+  spline, or a side that doesn't start and end with a line → `return None`.
+- The part then falls through to `importerSheetMetal` (plate + flanges) and
+  `importerRecognize` (Sketch + Pad). A curved profile still imports exactly, as a PartDesign
+  Sketch + Pad with the arc and spline in the sketch, but not as a contour flange, so there is
+  no SheetMetal unfold.
+
+**How to extend:**
+1. In `_chains()`, the two sides are already paired element by element (lines parallel at
+   distance T, arcs concentric with ΔR = T). For splines, add a pairing test: offset distance T
+   between the two curves, checked by sampling points.
+2. In `_sharp_polyline()`, keep the **design arcs**: radius ≠ R and ≠ R+T, or tangent to a
+   neighbour with no line–line corner to restore. Add them to the sketch as `Part.ArcOfCircle`,
+   using the radius of the chosen side (inner or outer). Only arcs that are bends become
+   sharp corners. Rule of thumb: an arc between two lines whose radius equals the part's bend
+   radius (R inside, R+T outside) is a bend. Otherwise it's geometry.
+3. Splines: copy the B-spline of the chosen side into the sketch (`edge.Curve` trimmed). The
+   sketch side must then be the side Inventor sketched, because an offset spline is generally
+   not the same spline. Use the Inventor sketch data (step 5) to choose, or test both sides.
+4. `_build()` currently adds only `Part.LineSegment`s plus coincident constraints. It needs
+   to add arcs and B-splines with coincident (and tangent, where applicable) constraints.
+5. Inventor data: `collect()` reads only `Line2D` lengths from the contour flange's
+   `Sketch2D`. Extend it to `Arc2D` / `Circle2D` (radius, sweep) and `BSplineCurve2D`
+   (control points), so the side choice can compare full geometry instead of line lengths.
+   The node type names are in `importerSegNode.py` / `importerFreeCAD.py` (`Create_Arc2D`,
+   `Create_BSplineCurve2D`).
+6. Check whether the SheetMetal workbench's `SMBaseBend` accepts arcs and splines in an open
+   sketch (it extrudes the offset wire). If splines fail there, fall back to PartDesign: offset
+   the sketch by T (`Part.Wire.makeOffset2D`, open, one side) + Pad. That is still a native
+   sketch, but without SheetMetal unfold.
+
+**Verification** stays as it is: the rebuilt part must match the imported solid exactly
+(volume and both boolean differences < 1e-3 mm³), otherwise the next recognizer is tried.
+
+**Test data needed:** Inventor parts with a contour flange containing (a) a tangent arc,
+(b) a non-tangent arc between lines, (c) a spline. Ideally also one made "to"/"from–to"
+instead of a distance.
+
+## Related open items
+- Flanges on flanges for parts that are **not** a single contour flange (e.g. a face plus edge
+  flanges on several levels): `importerSheetMetal` handles only flanges attached to the base
+  face.
+- Assembly constraints: parts are placed at the Inventor positions and grounded; Inventor's
+  Mate/Flush/Angle constraints (AmDcSegment `Constraint` nodes) are not converted into joints yet.
+- Threaded holes: FreeCAD resets the core diameter to its thread table (G1: 30.75 mm instead of
+  Inventor's 30.291 mm). Inventor's value is kept as property `InventorCoreDiameter`.
+- Excluded from testing (broken or STEP-derived, not Inventor-native): DIG142-D4, J22 sailboat,
+  PMP.
