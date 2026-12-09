@@ -51,6 +51,26 @@ the bend radius on sharp line–line corners, and extrudes it over a length (or 
 (b) a non-tangent arc between lines, (c) a spline. Ideally also one made "to"/"from–to"
 instead of a distance.
 
+## Corner rule for edge flanges (done 2026-12-09, uncommitted)
+`importerSheetMetal.py` (`_corner_pairs`, `_corner_zones`, `_diff`). Two flanges that meet at a convex plate
+corner are no longer copied from Inventor's corner, where both stop short of it. They are built in
+sequence with native bends: the longer flange starts at the corner (blank to the mould line there,
+'Material Inside'), and the other is made after it on the edge the first bend leaves, so it stops
+where that bend begins. Same rule as the hand rebuild in `FreeCAD_native/parts_3942_native.py`
+(bug log #44: the earlier hand rebuild left a loose piece).
+- Inventor's relief notch at a corner flange's far end is filled in the blank and made again as the
+  wall's own relief (`reliefw`/`reliefd` measured from the notch). SheetMetal puts a 'Material Inside'
+  wall on the wrong segment when the selected edge is interrupted by a notch.
+- Verification is still exact *outside* the corner zones (a 3·(R+T) square around each corner).
+  Inside them the difference is reported (log + `CornerRule` property) and never corrected back.
+- The native SheetMetal result must be **one solid before any correction**. A Part::Cut correction
+  may never be what removes a loose piece.
+- 3942_P_0015: +971.4 mm³ at the corner, otherwise identical to Inventor, and identical to the hand
+  rebuild (1 190 265.8 mm³). 19 other sheet-metal/plate test parts give identical results to before.
+- Limits: the far-end notch fill assumes the plate continues past the flange end (true for relief
+  notches). If it doesn't, verification fails and the imported solid is kept. Only pairs at convex
+  corners within 3·(R+T) of both flange ends are handled.
+
 ## Holes and threads in sheet metal (done 2026-12-09, commit ba50eb1)
 `importerHoles.py`: through-holes in the plate or in flanges are found (full-circle cylinders),
 filled while the sheet-metal features are recognised, and cut back as `Part::Cylinder` cuts.

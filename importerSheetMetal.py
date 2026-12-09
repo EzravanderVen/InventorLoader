@@ -8,6 +8,14 @@ Everything is derived from the geometry (thickness, bend radius, flange lengths 
 Small Inventor-specific details SheetMetal cannot produce (corner reliefs, flange overhangs) are
 applied as one exact correction (Part::Cut / Part::Fuse with the measured difference). The result is
 verified against the imported solid; on any mismatch the caller keeps the solid.
+
+Corner rule: two flanges that meet at a convex plate corner are built one after the other with
+native bends only. The longer one starts at the corner (blank to the outer mould line there,
+'Material Inside'); the other is made afterwards on the edge the first bend leaves, so it stops
+where that bend begins. This deliberately differs from Inventor's corner (both flanges short of
+the corner): the difference is allowed only inside the corner zone, is never 'corrected' back, and
+is reported. The SheetMetal result must be one solid before any correction, so a correction can
+never hide a loose piece.
 '''
 import math
 import FreeCAD, Part
@@ -186,14 +194,141 @@ def analyse(shape):
 			strips.append(Part.Face(w))
 		if not flanges:
 			continue
-		blank = base   # plate ends at the bend tangent lines; walls are built 'Material Outside'
-		return {"T": T, "R": R, "base": base, "nin": nin, "blank": blank, "flanges": flanges}
+		# plate ends at the bend tangent lines; walls are built 'Material Outside' ...
+		blank = base
+		# ... except flanges meeting at a corner: blank to the mould line there, 'Material Inside'
+		corners = _corner_pairs(flanges, T)
+		if corners:
+			def rect(fl, s0, s1, o0, o1):
+				q = [fl["foot"] + fl["axis"] * s + fl["u"] * o for s, o in ((s0, o0), (s1, o0), (s1, o1), (s0, o1), (s0, o0))]
+				return Part.Face(Part.makePolygon(q))
+			cstrips = []
+			for fl in flanges:
+				if fl.get("inside"):
+					cstrips.append(rect(fl, fl["t0"], fl["t1"], 0.0, fl["R"] + T))
+			# Inventor's relief notch at the far (non-corner) end: SheetMetal places a 'Material
+			# Inside' wall unpredictably on an edge interrupted by a notch, so fill the notch in the
+			# blank and let the wall cut it again as its own (native) relief of the measured size.
+			fills = []
+			for fl in flanges:
+				if not fl.get("inside"):
+					continue
+				F = 2 * (fl["R"] + T)
+				fl["relief"] = (0.0, 0.0)
+				for end in ("lo", "hi"):
+					if end in fl["corner_end"]:
+						continue
+					s0, s1 = (fl["t0"] - F, fl["t0"]) if end == "lo" else (fl["t1"], fl["t1"] + F)
+					fill = rect(fl, s0, s1, -F, fl["R"] + T)
+					try:
+						notch = fill.cut(base)
+						for st in cstrips:
+							notch = notch.cut(st)
+					except Exception:
+						continue
+					if notch.Area < 1e-6:
+						continue
+					al = [v.Point.sub(fl["foot"]).dot(fl["axis"]) for v in notch.Vertexes]
+					ou = [v.Point.sub(fl["foot"]).dot(fl["u"]) for v in notch.Vertexes]
+					w, d = max(al) - min(al), max(0.0, -min(ou))
+					fl["relief"] = (max(fl["relief"][0], w), max(fl["relief"][1], d))
+					fills.append(fill)
+			merged = _merge_planar(base, cstrips + fills, n)
+			if merged is None:
+				_log(u"    sheet metal: corner blank could not be merged, keeping Inventor's corners")
+				for fl in flanges:
+					for k in ("inside", "t0", "t1", "corner_end", "after", "relief"):
+						fl.pop(k, None)
+				corners = []
+			else:
+				blank = merged
+		return {"T": T, "R": R, "base": base, "nin": nin, "blank": blank, "flanges": flanges,
+		        "corners": corners}
 	return None
+
+
+def _corner_pairs(flanges, T):
+	"""Find flange pairs meeting at a convex plate corner and apply the corner rule to them:
+	the longer flange ('first') gets its corner end moved to the corner; the other ('after') gets
+	its corner end at the first flange's bend tangent line, i.e. where the first bend begins.
+	Sets fl['inside'], fl['t0'], fl['t1'] (target bend extent), fl['corner_end'] and returns
+	[{'C', 'first', 'second', 'd', 'L'}] for verification."""
+	pairs, used = [], set()
+	for i, A in enumerate(flanges):
+		for j in range(i + 1, len(flanges)):
+			B = flanges[j]
+			if abs(A["axis"].dot(B["axis"])) > 1e-6 or abs(A["R"] - B["R"]) > 1e-6:
+				continue
+			# intersection of the two sharp lines (coplanar, perpendicular)
+			C = A["sharp"] + A["axis"] * B["sharp"].sub(A["sharp"]).dot(A["axis"])
+			if C.sub(B["sharp"]).cross(B["axis"]).Length > 1e-6:
+				continue
+			lim = 3 * (A["R"] + T)
+			ends = []
+			for fl in (A, B):
+				s = C.sub(fl["foot"]).dot(fl["axis"])
+				if s >= fl["a1"] - 1e-6 and s - fl["a1"] <= lim:
+					ends.append((s, "hi"))
+				elif s <= fl["a0"] + 1e-6 and fl["a0"] - s <= lim:
+					ends.append((s, "lo"))
+				else:
+					ends.append(None)
+			if None in ends:
+				continue
+			# convex corner: each flange bends away from the other one's material
+			if C.sub(A["foot"] + A["axis"] * (A["a0"] + A["a1"]) / 2).dot(B["u"]) <= 0:
+				continue
+			if C.sub(B["foot"] + B["axis"] * (B["a0"] + B["a1"]) / 2).dot(A["u"]) <= 0:
+				continue
+			if (i, ends[0][1]) in used or (j, ends[1][1]) in used:
+				continue
+			used.update({(i, ends[0][1]), (j, ends[1][1])})
+			(first, (sf, ef)), (second, (ss, es)) = sorted(
+				((A, ends[0]), (B, ends[1])), key=lambda x: -(x[0]["a1"] - x[0]["a0"]))
+			# second stops at the first flange's bend tangent line
+			stop = C.sub(first["u"] * (first["R"] + T)).sub(second["foot"]).dot(second["axis"])
+			for fl, end, val in ((first, ef, sf), (second, es, stop)):
+				fl["inside"] = True
+				fl.setdefault("t0", fl["a0"])
+				fl.setdefault("t1", fl["a1"])
+				fl["t1" if end == "hi" else "t0"] = val
+				fl.setdefault("corner_end", set()).add(end)
+			second["after"] = True
+			pairs.append({"C": C, "first": first, "second": second, "d": lim,
+			              "L": max(first["length"], second["length"])})
+	return pairs
+
+
+def _corner_zones(recipe):
+	"""Solids around each corner where the corner rule may differ from Inventor."""
+	zs = []
+	nin, T = recipe["nin"], recipe["T"]
+	for cp in recipe.get("corners", []):
+		a, b, d, C = cp["first"]["axis"], cp["second"]["axis"], cp["d"], cp["C"]
+		base = C - nin * nin.dot(C.sub(cp["first"]["foot"])) - nin * T
+		pts = [base + a * x + b * y for x, y in ((-d, -d), (d, -d), (d, d), (-d, d), (-d, -d))]
+		zs.append(Part.Face(Part.makePolygon(pts)).extrude(nin * (cp["L"] + 3 * T)))
+	if not zs:
+		return None
+	z = zs[0]
+	for o in zs[1:]:
+		z = z.fuse(o)
+	return z
+
+
+def _diff(res, target, zones):
+	"""(extra, missing) between result and target, ignoring the corner-rule zones."""
+	extra, missing = res.cut(target), target.cut(res)
+	if zones is not None:
+		extra, missing = extra.cut(zones), missing.cut(zones)
+	return extra, missing
 
 
 # ---------------------------------------------------------------- building
 def _edge_for(shape, fl, T, nin):
-	"""Name of the blank edge on the inner face (offset T) along the flange's sharp line."""
+	"""Name of the blank edge on the inner face (offset T) along the flange's bend line: the
+	tangent line for 'Material Outside' walls, the sharp line for corner-rule ('inside') walls."""
+	off = (fl["R"] + T) if fl.get("inside") else 0.0
 	best = None
 	for i, e in enumerate(shape.Edges):
 		if not isinstance(e.Curve, (Part.Line, Part.LineSegment)):
@@ -205,7 +340,7 @@ def _edge_for(shape, fl, T, nin):
 		ok = True
 		for pt in (p, q):
 			rel = pt.sub(fl["foot"])
-			if abs(rel.dot(nin) - T) > 1e-6 or abs(rel.dot(fl["u"])) > 1e-6:
+			if abs(rel.dot(nin) - T) > 1e-6 or abs(rel.dot(fl["u"]) - off) > 1e-6:
 				ok = False
 		if ok:
 			t = sorted([p.sub(fl["foot"]).dot(fl["axis"]), q.sub(fl["foot"]).dot(fl["axis"])])
@@ -225,7 +360,10 @@ def _wall(doc, name, base, edge, fl, T, R, g1, g2):
 	w.angle = 90
 	w.length = fl["length"]
 	w.LengthSpec = "Outer Sharp"
-	w.BendType = "Material Outside"
+	w.BendType = "Material Inside" if fl.get("inside") else "Material Outside"
+	if fl.get("inside") and fl.get("relief", (0, 0))[0] > 1e-6:
+		w.reliefType = "Rectangle"
+		w.reliefw, w.reliefd = fl["relief"]
 	w.gap1, w.gap2 = g1, g2
 	doc.recompute()
 	return w
@@ -245,11 +383,14 @@ def _bend_extent(shape, fl, R):
 	return best
 
 
-def _extend_flanges(doc, walls, recipe, target):
+def _extend_flanges(doc, walls, recipe, target, zones=None):
 	"""Inventor flanges may extend past their bend (f0..f1 vs a0..a1): set extend1/extend2,
 	picking the end assignment that matches the target shape best."""
 	for w, fl in walls:
-		e_lo, e_hi = fl["a0"] - fl["f0"], fl["f1"] - fl["a1"]
+		ce = fl.get("corner_end", ())
+		# no overhang at a corner-rule end: the wall ends with its bend there
+		e_lo = 0.0 if "lo" in ce else max(0.0, fl.get("t0", fl["a0"]) - fl["f0"])
+		e_hi = 0.0 if "hi" in ce else max(0.0, fl["f1"] - fl.get("t1", fl["a1"]))
 		if e_lo < 1e-6 and e_hi < 1e-6:
 			continue
 		if not hasattr(w, "extend1"):
@@ -260,7 +401,8 @@ def _extend_flanges(doc, walls, recipe, target):
 			doc.recompute()
 			try:
 				sh = walls[-1][0].Shape
-				err = sh.cut(target).Volume + target.cut(sh).Volume
+				ex, mi = _diff(sh, target, zones)
+				err = ex.Volume + mi.Volume
 			except Exception:
 				err = float('inf')
 			if best is None or err < best[0]:
@@ -299,8 +441,12 @@ def build(doc, recipe, label, group=None, target=None):
 		doc.recompute()
 	cur = base
 	walls = []
-	for k, fl in enumerate(recipe["flanges"]):
+	# corner rule: a flange that has to stop at another flange's bend is built after it
+	order = [fl for fl in recipe["flanges"] if not fl.get("after")] + \
+	        [fl for fl in recipe["flanges"] if fl.get("after")]
+	for k, fl in enumerate(order):
 		fl["T"] = T
+		t0, t1 = fl.get("t0", fl["a0"]), fl.get("t1", fl["a1"])
 		e = _edge_for(cur.Shape, fl, T, nin)
 		if e is None:
 			_log(u"    sheet metal: no blank edge for flange %d" % (k + 1))
@@ -320,7 +466,7 @@ def build(doc, recipe, label, group=None, target=None):
 		for _round in range(3):
 			if e0 is None:
 				break
-			err = (fl["a0"] - e0[0], fl["a1"] - e0[1])
+			err = (t0 - e0[0], t1 - e0[1])
 			if abs(err[0]) < 1e-6 and abs(err[1]) < 1e-6:
 				break
 			ea = measure(g[0] + 1.0, g[1])
@@ -340,8 +486,10 @@ def build(doc, recipe, label, group=None, target=None):
 		if w.ViewObject is not None and cur.ViewObject is not None:
 			cur.ViewObject.Visibility = False
 		cur = w
+		if e0 is None or abs(t0 - e0[0]) > 1e-4 or abs(t1 - e0[1]) > 1e-4:
+			_log(u"    sheet metal: flange %d bend %s, wanted %.3f..%.3f" % (k + 1, e0, t0, t1))
 	if target is not None and walls:
-		_extend_flanges(doc, walls, recipe, target)
+		_extend_flanges(doc, walls, recipe, target, _corner_zones(recipe))
 	return cur, created
 
 
@@ -375,11 +523,32 @@ def rebuild(doc, obj, group=None):
 		_log(u"    sheet metal build failed: %s" % e)
 		final = None
 	ok = False
-	if final is not None and not final.Shape.isNull() and final.Shape.isValid():
+	zones = None
+	note = None
+	try:
+		zones = _corner_zones(recipe)
+	except Exception as e:
+		_log(u"    sheet metal corner zones failed: %s" % e)
+		final = None
+
+	def matches(res, target):
+		"""Exact outside the corner zones; inside them the corner rule may differ (bounded)."""
+		if not (res.isValid() and len(res.Solids) == 1):
+			return False
+		ex, mi = _diff(res, target, zones)
+		if ex.Volume >= VOL_TOL or mi.Volume >= VOL_TOL:
+			return False
+		if zones is None:
+			return abs(res.Volume - target.Volume) < max(VOL_TOL, 1e-3 * target.Volume)
+		return abs(res.Volume - target.Volume) <= MAX_CORRECTION * target.Volume
+
+	# the native SheetMetal result itself must be ONE solid: a correction may never be what removes
+	# a loose piece (3942_P_0015, bug log #44)
+	if final is not None and not final.Shape.isNull() and final.Shape.isValid() \
+	   and len(final.Shape.Solids) == 1:
 		res = final.Shape
 		try:
-			extra = res.cut(shape)
-			missing = shape.cut(res)
+			extra, missing = _diff(res, shape, zones)
 			corr = extra.Volume + missing.Volume
 			if corr <= MAX_CORRECTION * shape.Volume:
 				if extra.Volume > VOL_TOL:
@@ -405,29 +574,38 @@ def rebuild(doc, obj, group=None):
 					except Exception:
 						pass
 					final = f
-				res = final.Shape
-				ok = (res.isValid() and len(res.Solids) == 1
-				      and abs(res.Volume - shape.Volume) < max(VOL_TOL, 1e-3 * shape.Volume)
-				      and res.cut(shape).Volume < VOL_TOL and shape.cut(res).Volume < VOL_TOL)
+				ok = matches(final.Shape, shape)
 				if ok:
 					_log(u"    '%s': rebuilt as SheetMetal (t=%.3g, R=%.3g, %d flange(s)); correction %.1f mm3"
 					     % (obj.Label, recipe["T"], recipe["R"], len(recipe["flanges"]), corr))
+					if zones is not None:
+						res = final.Shape
+						dev = res.cut(shape).common(zones).Volume + shape.cut(res).common(zones).Volume
+						note = (u"%d corner(s) built with native bends: the longer flange starts at the "
+						        u"corner, the other stops at its bend. Differs from Inventor's corner by "
+						        u"%.1f mm3." % (len(recipe["corners"]), dev))
+						_log(u"    corner rule: " + note)
 		except Exception as e:
 			_log(u"    sheet metal verification failed: %s" % e)
 			ok = False
+	elif final is not None and not final.Shape.isNull():
+		_log(u"    sheet metal: native result has %d solids, keeping the imported solid" % len(final.Shape.Solids))
 	if ok and holes:
 		try:
 			final, more = importerHoles.cut(doc, final, holes)
 			created += more
-			res = final.Shape
-			ok = (res.isValid() and len(res.Solids) == 1
-			      and abs(res.Volume - original.Volume) < max(VOL_TOL, 1e-3 * original.Volume)
-			      and res.cut(original).Volume < VOL_TOL and original.cut(res).Volume < VOL_TOL)
+			ok = matches(final.Shape, original)
 			if ok:
 				_log(u"    + %d hole(s)" % len(holes))
 		except Exception as e:
 			_log(u"    sheet metal holes failed: %s" % e)
 			ok = False
+	if ok and note:
+		try:
+			final.addProperty("App::PropertyString", "CornerRule", "Inventor", "Corner rule note")
+			final.CornerRule = note
+		except Exception:
+			pass
 	if not ok:
 		for o in reversed(created):
 			try:
