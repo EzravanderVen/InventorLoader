@@ -1,24 +1,41 @@
 # -*- coding: utf-8 -*-
 '''
 importerSafeRead.py
-Read STEP files produced by Acis2Step without risking FreeCAD: a helper FreeCADCmd process converts
-each STEP to BREP. If OCC's STEP reader crashes on one body (malformed B-spline data), only that
-body is skipped and reported; the rest of the part/assembly is imported.
+Heavy OpenCASCADE work on converted bodies runs in a helper FreeCADCmd process, never in FreeCAD:
+STEP reading (can segfault on malformed B-splines), sewing and shape repair (can take forever, #71).
+Per body: read STEP -> close into solids (with repair) -> BREP. A body that crashes the helper or
+exceeds the time limit is retried once without repair; if that fails too it is skipped and reported.
 '''
-import os, sys, subprocess, json, tempfile
+import os, sys, subprocess, json, tempfile, time
 import Part
-from importerUtils import logInfo, logWarning
+try:
+	from importerUtils import logInfo, logWarning
+except Exception:
+	def logInfo(m, *a): pass
+	def logWarning(m, *a): print(m % a if a else m)
+
+BODY_TIMEOUT = 120   # seconds per body
+_HERE = os.path.dirname(os.path.abspath(__file__))
 
 _HELPER = r"""
-import sys, json, Part
-files = json.load(open(sys.argv[-2]))
-status = sys.argv[-1]
+import sys, os, json, traceback
+sys.path.insert(0, %r)
+import Part, importerSolid
+files = json.load(open(os.environ['IL_FILES']))
+status = os.environ['IL_STATUS']
+repair = os.environ.get('IL_REPAIR') == '1'
 for f in files:
     open(status, 'a').write('start\t' + f + '\n')
-    s = Part.read(f)
-    s.exportBrep(f + '.brep')
+    try:
+        s = Part.read(f)
+        s, report = importerSolid.makeSolids(s, repair=repair)
+        s.exportBrep(f + '.brep')
+        json.dump(report, open(f + '.json', 'w'))
+    except BaseException:
+        open(status + '.err', 'a').write(f + '\n' + traceback.format_exc() + '\n')
+        continue   # no 'done' -> treated as failed for this body
     open(status, 'a').write('done\t' + f + '\n')
-"""
+""" % _HERE
 
 
 def _freecadcmd():
@@ -30,45 +47,79 @@ def _freecadcmd():
 	return None
 
 
-def read_all(stepfiles, timeout=1800):
-	"""Return {stepfile: shape or None}. Falls back to in-process reading without a helper."""
-	result = {}
-	exe = _freecadcmd()
-	if exe is None or not stepfiles:
-		for f in stepfiles:
-			result[f] = Part.read(f)
-		return result
-	work = tempfile.mkdtemp(prefix='InventorLoader_read_')
-	helper = os.path.join(work, 'read_step.py')
-	open(helper, 'w').write(_HELPER)
-	todo = list(stepfiles)
+def _run(exe, helper, files, work, repair):
+	"""Run the helper over `files`; returns (done, failed) with a per-body watchdog."""
+	done, failed = set(), set()
+	todo = list(files)
 	while todo:
 		lst = os.path.join(work, 'files.json'); json.dump(todo, open(lst, 'w'))
 		status = os.path.join(work, 'status.txt')
 		if os.path.exists(status):
 			os.remove(status)
-		try:
-			subprocess.run([exe, helper, lst, status], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
-		except subprocess.TimeoutExpired:
-			logWarning(u"    STEP helper timed out")
-		started, done = [], set()
+		env = dict(os.environ, IL_FILES=lst, IL_STATUS=status, IL_REPAIR='1' if repair else '0')
+		# arguments via environment: FreeCADCmd would try to open extra arguments as files
+		p = subprocess.Popen([exe, helper], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+		current, since = None, time.time()
+		while p.poll() is None:
+			time.sleep(0.2)
+			started, fin = [], set()
+			if os.path.exists(status):
+				for line in open(status):
+					kind, f = line.rstrip('\n').split('\t', 1)
+					(started.append(f) if kind == 'start' else fin.add(f))
+			running = [f for f in started if f not in fin]
+			cur = running[-1] if running else None
+			if cur != current:
+				current, since = cur, time.time()
+			if current and time.time() - since > BODY_TIMEOUT:
+				p.kill(); p.wait()
+				break
+		started, fin = [], set()
 		if os.path.exists(status):
 			for line in open(status):
 				kind, f = line.rstrip('\n').split('\t', 1)
-				(started.append(f) if kind == 'start' else done.add(f))
-		for f in todo:
-			if f in done:
-				result[f] = Part.read(f + '.brep')
-		failed = [f for f in started if f not in done]
-		for f in failed:
-			result[f] = None
-			logWarning(u"    body %s could not be converted (STEP reader crashed) - skipped" % os.path.basename(f))
-		processed = done.union(failed)
-		rest = [f for f in todo if f not in processed]
-		if rest and not failed and not done:
-			# helper did not start at all -> read in-process
-			for f in rest:
-				result[f] = Part.read(f)
-			break
+				(started.append(f) if kind == 'start' else fin.add(f))
+		if os.path.exists(status + '.err'):
+			logWarning(u"    STEP helper: %s" % open(status + '.err').read()[-400:])
+			os.remove(status + '.err')
+		done |= fin
+		bad = [f for f in started if f not in fin]
+		failed |= set(bad)
+		rest = [f for f in todo if f not in fin and f not in bad]
+		if rest and not started:      # helper did not start at all
+			return done, failed, rest
 		todo = rest
+	return done, failed, []
+
+
+def read_all(stepfiles, timeout=None):
+	"""Return {stepfile: shape (solids where possible) or None}. Without a helper executable the
+	files are read in-process (old behaviour)."""
+	result = {}
+	exe = _freecadcmd()
+	if exe is None or not stepfiles:
+		import importerSolid
+		for f in stepfiles:
+			result[f] = importerSolid.makeSolids(Part.read(f))[0]
+		return result
+	work = tempfile.mkdtemp(prefix='InventorLoader_read_')
+	helper = os.path.join(work, 'read_step.py')
+	open(helper, 'w').write(_HELPER)
+	done, failed, notrun = _run(exe, helper, stepfiles, work, repair=True)
+	if failed:   # second chance without shape repair (the usual reason for hangs)
+		d2, f2, n2 = _run(exe, helper, sorted(failed), work, repair=False)
+		for f in d2:
+			logWarning(u"    body %s: imported without shape repair (repair crashed or took > %ds)" % (os.path.basename(f), BODY_TIMEOUT))
+		done |= d2
+		failed = f2
+		notrun += n2
+	for f in stepfiles:
+		if f in done:
+			result[f] = Part.read(f + '.brep')
+		elif f in notrun:
+			import importerSolid
+			result[f] = importerSolid.makeSolids(Part.read(f), repair=False)[0]
+		else:
+			result[f] = None
+			logWarning(u"    body %s could not be converted (crash or time-out) - skipped" % os.path.basename(f))
 	return result

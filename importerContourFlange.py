@@ -199,6 +199,11 @@ def _build(doc, rc, pts, bendside, reverse):
 		sk.addGeometry(Part.LineSegment(V(loc[k].x, loc[k].y, 0), V(loc[k + 1].x, loc[k + 1].y, 0)))
 		if k:
 			sk.addConstraint(Sketcher.Constraint("Coincident", k - 1, 2, k, 1))
+	try:
+		import importerConstraints
+		importerConstraints.add_basic(sk)
+	except Exception:
+		pass
 	b = doc.addObject("Part::FeaturePython", "ContourFlange")
 	SheetMetalBaseCmd.SMBaseBend(b, sk)
 	try:

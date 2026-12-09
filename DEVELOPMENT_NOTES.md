@@ -83,6 +83,19 @@ Still open and related: #91 / #108 (dependency installer; fix: pip --target Addi
 list deps in package.xml), #43 (sketch constraints), #89 (Inventor 2009), #71 (GFA hang: needs a timeout),
 #109 (native mode). Upstream maintainer inactive since 2025 (#114).
 
+## Issue round 2 (2026-12-09)
+| Issue | Status | How verified |
+|---|---|---|
+| #91, #92, #108 dependencies | fixed | fresh FreeCAD profile: IPT import with bundled olefile, ezdxf installed on demand |
+| #109 native "Body: object is not allowed" | fixed | reproduced with original code (active Body + Part::Extrusion), passes now |
+| #59 crash (f3d ball bearing) | fixed | reporter's file: 1 valid solid (F3D now uses the crash-safe STEP path) |
+| #71 GFA hang | hang fixed; helix surfaces still not converted | reporter's file: finishes in < 2 s with a clear message (ACIS `helix_spl_circ` unsupported in Acis2Step) |
+| #43 sketch constraints | improved | recognizer sketches get coincident / horizontal / vertical / radius / diameter; kept only if the solver does not move anything |
+| #89 Inventor 2009 | attempted, untested | v11..13 (2006–2009) are now tried with a warning instead of refused; no test file |
+| #83 sheet-metal box | improved, not fixed | one converted face has a self-intersecting wire (ellipse cut on a cylinder); needs Acis2Step work |
+Heavy OCC work (STEP read, sewing, repair) now runs in the helper with a per-body time limit (120 s) and a
+retry without repair.
+
 ## Related open items
 - Flanges on flanges for parts that are **not** a single contour flange (e.g. a face plus edge
   flanges on several levels): `importerSheetMetal` handles only flanges attached to the base

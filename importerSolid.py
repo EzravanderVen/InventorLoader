@@ -5,7 +5,11 @@ Turn imported B-rep data (faces / shells / STEP compounds) into valid FreeCAD so
 invalid geometry away from the 3D view (OCC's mesher can segfault on broken faces).
 '''
 import FreeCAD, Part
-from importerUtils import logInfo, logWarning
+try:
+	from importerUtils import logInfo, logWarning
+except Exception:   # console helper process (no GUI modules)
+	def logInfo(msg, *a): FreeCAD.Console.PrintLog((msg % a if a else msg) + "\n")
+	def logWarning(msg, *a): FreeCAD.Console.PrintWarning((msg % a if a else msg) + "\n")
 
 SEW_TOLERANCE = 1e-3  # mm (Inventor/ACIS data is exact to ~1e-6; 1 um closes rounding gaps)
 
@@ -16,7 +20,15 @@ def _orient(solid):
 	return solid
 
 
-def makeSolids(shape, tol=SEW_TOLERANCE):
+def makeSolids(shape, tol=SEW_TOLERANCE, repair=True):
+	try:
+		return _makeSolids(shape, tol, repair)
+	except BaseException as e:   # never lose the geometry because closing failed
+		logWarning(u"    closing into solids failed: %s" % e)
+		return shape, {"solids": len(shape.Solids), "open_shells": len(shape.Shells), "fixed": 0, "invalid": 0 if shape.isValid() else 1}
+
+
+def _makeSolids(shape, tol, repair):
 	"""Return (shape, report). Solids already in `shape` are kept (fixed if needed); free faces and
 	shells are sewn, closed shells become solids. Anything that cannot be closed stays a shell and is
 	reported. The result is a single solid, a compound of solids, or (fallback) the sewn shells."""
@@ -26,7 +38,8 @@ def makeSolids(shape, tol=SEW_TOLERANCE):
 	solids = []
 	for so in shape.Solids:
 		if not so.isValid():
-			so = so.copy(); so.fix(tol, tol, tol); report["fixed"] += 1
+			if repair:
+				so = so.copy(); so.fix(tol, tol, tol); report["fixed"] += 1
 		solids.append(_orient(so))
 	# faces that do not belong to a solid
 	loose = []
@@ -50,7 +63,7 @@ def makeSolids(shape, tol=SEW_TOLERANCE):
 			if sh.isClosed():
 				try:
 					so = _orient(Part.Solid(sh))
-					if not so.isValid():
+					if not so.isValid() and repair:
 						so.fix(tol, tol, tol); report["fixed"] += 1
 					if so.isValid():
 						solids.append(so)

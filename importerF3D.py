@@ -6,7 +6,8 @@ from importerSAT       import dumpSat, importModel, convertModel, buildBody, res
 from Acis2Step         import export
 from zipfile           import is_zipfile, ZipFile
 from FreeCAD           import ParamGet
-from Acis              import AcisReader
+import FreeCAD
+from Acis              import AcisReader, setReader
 from importerFreeCAD   import createGroup
 from ImportGui         import insert
 from importerConstants import REF_CHILD, REF_CROSS, REF_PARENT
@@ -194,17 +195,24 @@ def importModel(root):
 			buildBody(group, body)
 	return
 
-def convertModel(docName):
+def convertModel(docName, root = None):
+	"""STEP strategy: same crash-safe path as IPT (one STEP per body, helper process, closed
+	into solids, feature recognition)."""
 	global smb_files
+	import importerSAT
+	doc = FreeCAD.getDocument(docName)
 	for acis in smb_files:
+		setReader(acis)
 		bodies = resolveNodes(acis)
-		stepfile = export(acis.name, acis.header, bodies)
-		insert(stepfile, docName)
+		group = createGroup(acis.name)
+		if (root):
+			root.addObject(group)
+		importerSAT._addStep(group, doc, acis.name, importerSAT._exportPerBody(acis, bodies))
 
 def create3dModel(root, doc):
 	strategy = chooseImportStrategyAcis()
 	if (strategy in (STRATEGY_SAT, STRATEGY_NATIVE)):
 		importModel(root)
 	elif (strategy == STRATEGY_STEP):
-		convertModel(doc.Name)
+		convertModel(doc.Name, root)
 	return

@@ -258,6 +258,11 @@ def _sketch_from_face(sk, face, placement):
 		else:
 			g = c.trim(*e.ParameterRange) if hasattr(c, 'trim') else e.Curve
 			sk.addGeometry(g)
+	try:
+		import importerConstraints
+		importerConstraints.add_basic(sk)   # #43: keep the sketch's geometric intent
+	except Exception:
+		pass
 
 
 def build(doc, recipe, name, group=None):
@@ -324,6 +329,13 @@ def build(doc, recipe, name, group=None):
 			doc.recompute()
 		if hs.ViewObject is not None:
 			hs.ViewObject.Visibility = False
+	try:
+		import importerConstraints
+		for o in body.Group:
+			if o.TypeId == 'Sketcher::SketchObject' and o.ConstraintCount == 0:
+				importerConstraints.add_basic(o)   # hole sketches: diameter
+	except Exception:
+		pass
 	doc.recompute()
 	return body, threaded
 

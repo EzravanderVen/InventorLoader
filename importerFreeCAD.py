@@ -166,7 +166,10 @@ def newObject(className, name, body = None):
 		activeBody = view.getActiveObject('pdbody')
 	obj = doc.addObject(className, InventorViewProviders.getObjectName(name))
 	if (activeBody):
-		activeBody.addObject(obj)
+		try:
+			activeBody.addObject(obj)
+		except Exception:
+			pass   # e.g. Part::Extrusion: a PartDesign Body only accepts PartDesign/Sketcher objects (#109)
 	if (obj):
 		obj.Label = name
 		if (body):

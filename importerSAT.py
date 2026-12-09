@@ -174,7 +174,7 @@ def _addStep(group, doc, name, stepfiles):
 		logWarning(u"    no geometry could be converted for %s" % name)
 		return
 	shape = parts[0] if len(parts) == 1 else Part.Compound(parts)
-	shape, report = makeSolids(shape)
+	shape, report = makeSolids(shape, repair=False)   # repair already done in the helper process
 	logInfo(u"    STEP: %(solids)d solid(s), %(open_shells)d open shell(s), %(fixed)d fixed" % report)
 	if skipped:
 		logWarning(u"    %d of %d bodies skipped (see warnings above)" % (skipped, len(stepfiles)))

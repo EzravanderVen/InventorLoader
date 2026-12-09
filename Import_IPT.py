@@ -152,7 +152,7 @@ def dumpRevisionInfo(revisions):
 	return
 
 def checkVersion(file):
-	vrs = None
+	version = None
 	filename = os.path.abspath(file)
 	ole = OleFileIO(filename)
 	elements = ole.listdir(streams=True, storages=False)
@@ -161,6 +161,12 @@ def checkVersion(file):
 			data = ole.openstream(e).read()
 			version, i  = getVersionInfo(data, 20)
 			if (version.major >= 14):
+				setDumpFolder(file)
+				return ole
+			if (version.major >= 11):
+				# Inventor 2006..2009 (#89): not tested, but the readers have branches for these
+				# versions - try it instead of refusing, and say so.
+				logWarning(u"File created with Inventor %d: older than the supported versions (2010 and later) - trying anyway, results may be incomplete." % (version.major + 1996))
 				setDumpFolder(file)
 				return ole
 			break
