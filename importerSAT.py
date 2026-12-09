@@ -183,6 +183,17 @@ def _addStep(group, doc, name, stepfiles):
 	if solids and not report["open_shells"] and len(solids) > 1:
 		for k, so in enumerate(solids):
 			o = addShape(doc, group, "%s_%d" % (name, k + 1), so, label="%s_%d" % (label, k + 1))
+	elif solids and report["open_shells"]:
+		# partly closed: show the valid solids, keep the open surfaces hidden and say so
+		good = Part.Compound(solids) if len(solids) > 1 else solids[0]
+		o = addShape(doc, group, name, good, label=label)
+		o.Label = label
+		rest = Part.Compound([sh for sh in shape.Shells if not any(sh.isSame(x) for so in solids for x in so.Shells)])
+		r = addShape(doc, group, name + "_open", rest, label=label + " (open surfaces)")
+		if r.ViewObject is not None:
+			r.ViewObject.Visibility = False
+		logWarning(u"    %s: %d open surface group(s) could not be closed into a solid - kept hidden as '%s (open surfaces)'"
+		           % (label, report["open_shells"], label))
 	else:
 		o = addShape(doc, group, name, shape, label=label)
 		o.Label = label
