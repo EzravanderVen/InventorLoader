@@ -350,7 +350,17 @@ def rebuild(doc, obj, group=None):
 	correction). Returns the final feature or None."""
 	if not available():
 		return None
-	shape = obj.Shape
+	original = obj.Shape
+	if original.isNull() or len(original.Solids) != 1:
+		return None
+	# through-holes (plate or flange): recognise the sheet without them, cut them back afterwards
+	import importerHoles
+	try:
+		holes = importerHoles.find(original.Solids[0])
+		shape = importerHoles.fill(original.Solids[0], holes) if holes else original
+	except Exception as e:
+		_log(u"    sheet metal hole detection failed: %s" % e)
+		holes, shape = [], original
 	try:
 		recipe = analyse(shape)
 	except Exception as e:
@@ -404,6 +414,19 @@ def rebuild(doc, obj, group=None):
 					     % (obj.Label, recipe["T"], recipe["R"], len(recipe["flanges"]), corr))
 		except Exception as e:
 			_log(u"    sheet metal verification failed: %s" % e)
+			ok = False
+	if ok and holes:
+		try:
+			final, more = importerHoles.cut(doc, final, holes)
+			created += more
+			res = final.Shape
+			ok = (res.isValid() and len(res.Solids) == 1
+			      and abs(res.Volume - original.Volume) < max(VOL_TOL, 1e-7 * original.Volume)
+			      and res.cut(original).Volume < VOL_TOL and original.cut(res).Volume < VOL_TOL)
+			if ok:
+				_log(u"    + %d hole(s)" % len(holes))
+		except Exception as e:
+			_log(u"    sheet metal holes failed: %s" % e)
 			ok = False
 	if not ok:
 		for o in reversed(created):

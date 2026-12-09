@@ -265,21 +265,9 @@ def rebuild(doc, obj, group=None):
 	name = FEATURES[0]['name'] if FEATURES else "Contour Flange"
 	final.Label = name
 	if rc["holes"]:
-		cyls = []
-		for k, (c, ax, r, h) in enumerate(rc["holes"]):
-			cy = doc.addObject("Part::Cylinder", "Hole%d" % (k + 1))
-			cy.Radius = r
-			cy.Height = h + 2.0
-			cy.Placement = FreeCAD.Placement(c - ax * (h / 2.0 + 1.0), FreeCAD.Rotation(V(0, 0, 1), ax))
-			cy.Label = u"Hole%d Ø%g" % (k + 1, round(2 * r, 3))
-			cyls.append(cy)
-		tools = doc.addObject("Part::MultiFuse", "Holes")
-		tools.Shapes = cyls
-		cut = doc.addObject("Part::Cut", "Body")
-		cut.Base, cut.Tool = final, tools
-		doc.recompute()
-		created += cyls + [tools, cut]
-		final = cut
+		import importerHoles
+		final, more = importerHoles.cut(doc, final, rc["holes"])
+		created += more
 	res = final.Shape
 	ok = (res.isValid() and len(res.Solids) == 1 and abs(res.Volume - shape.Volume) < max(VOL_TOL, 1e-7 * shape.Volume)
 	      and res.cut(shape).Volume < VOL_TOL and shape.cut(res).Volume < VOL_TOL)
