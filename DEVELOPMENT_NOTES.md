@@ -51,6 +51,16 @@ the bend radius on sharp line–line corners, and extrudes it over a length (or 
 (b) a non-tangent arc between lines, (c) a spline. Ideally also one made "to"/"from–to"
 instead of a distance.
 
+## Holes and threads in sheet metal (done 2026-12-09, commit ba50eb1)
+`importerHoles.py`: through-holes in the plate or in flanges are found (full-circle cylinders),
+filled while the sheet-metal features are recognised, and cut back as `Part::Cylinder` cuts.
+Threaded holes (diameter = an Inventor thread's core) get the designation in the label and
+`InventorThread` / `InventorCoreDiameter` / `ThreadDiameter` properties.
+Limits: SheetMetal parts are not PartDesign bodies, so these are not `PartDesign::Hole`s and there
+is no cosmetic-thread display in 3D. In TechDraw, add a cosmetic thread or hole note from the
+properties. Only through-holes are handled (blind holes, counterbores and countersinks in sheet metal
+are not). Tested on modified copies of P_0013/P_0015; real Inventor test parts are still needed.
+
 ## Related open items
 - Flanges on flanges for parts that are **not** a single contour flange (e.g. a face plus edge
   flanges on several levels): `importerSheetMetal` handles only flanges attached to the base
