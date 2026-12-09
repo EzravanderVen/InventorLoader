@@ -1,4 +1,30 @@
-# InventorLoader
+# InventorLoader – fork EzravanderVen/InventorLoader
+
+> **About this fork.** A maintained continuation of
+> [jmplonka/InventorLoader](https://github.com/jmplonka/InventorLoader) (original author Jens M. Plonka),
+> whose development stopped in 2025. Version 1.6.0 adds:
+> - **Inventor 2024+** files, **assemblies (`.iam`)** at their Inventor positions
+> - **no crashes or hangs** on broken geometry (helper process with time limit), valid solids instead of shells
+> - **native, editable features** from the imported geometry, each verified exact: Sketch + Pad/Pocket,
+>   Hole features with **threads**, **SheetMetal contour flanges and flanges** (unfoldable)
+> - dependencies that **install themselves** (olefile bundled; ezdxf/xlrd optional, on demand)
+>
+> Details: [CHANGELOG.md](CHANGELOG.md) · open items: [DEVELOPMENT_NOTES.md](DEVELOPMENT_NOTES.md) ·
+> issues: [github.com/EzravanderVen/InventorLoader/issues](https://github.com/EzravanderVen/InventorLoader/issues)
+>
+> **Install this fork:** `git clone -b improvements-2026-12 https://github.com/EzravanderVen/InventorLoader.git` into FreeCAD's
+> user `Mod` folder (e.g. `~/.local/share/FreeCAD/Mod` on Linux, `%APPDATA%\FreeCAD\Mod` on Windows) and
+> restart FreeCAD. Recommended: the SheetMetal workbench (for sheet-metal parts).
+>
+> **How it was made:** engineered with Claude (Anthropic) using Claude Code, directed and tested by EVV
+> on real Inventor files.
+>
+> **Licence:** unchanged from the original. Note that the original repository states GPL-2.0 in
+> `LICENSE` and LGPL-3.0-or-later in `package.xml` (see upstream issue #115).
+
+---
+
+## Original README
 Loads/Imports: Autodesk (R) Inventor (R) files into FreeCAD (v0.18 or greater). 
 Until now only Parts (IPT) but not assemblies (IAM) or drawings (IDW) or presentations (IPN) can be displayed.
 
