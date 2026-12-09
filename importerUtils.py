@@ -1018,49 +1018,26 @@ def cleanDumpFolder():
 			shutil.rmtree(p)
 
 def setDumpFolder(anyInputFile):
+	"""Working/dump folder for an import. Default: a per-file folder in the system temp dir
+	(never next to the source, which may be a synced/shared folder). Preference
+	Mod/InventorLoader/dumpNextToFile=True restores the old behaviour for debugging."""
 	global _dump_folder
-	fileParts = os.path.splitext(anyInputFile)
-	_dump_folder = os.path.abspath(u"%s_%s" %(fileParts[0], fileParts[1][1:]))
-
-	if (os.path.exists(_dump_folder)):
-		cleanDumpFolder()
+	import tempfile
+	fileParts = os.path.splitext(os.path.basename(anyInputFile))
+	sub = u"%s_%s" %(fileParts[0], fileParts[1][1:])
+	if (__prmPrefIL__.GetBool("dumpNextToFile", False)):
+		base = os.path.dirname(os.path.abspath(anyInputFile))
 	else:
-		try:
-			os.mkdir(_dump_folder)
-		except:
-			_dump_folder = None
-			# can't create folder, e.g. insuficien usr right.
-			tmp = os.getenv('TEMP')
-			if ((tmp is None) or (not os.path.exists(tmp))):
-				# strange - maybe it's UNIX
-				tmp = os.getenv('TMP')
-				if ((tmp is None) or (not os.path.exists(tmp))):
-					# even more strange - maybe it's RiscOS
-					tmp = os.getenv('TMPDIR')
-					if ((tmp is None) or (not os.path.exists(tmp))):
-						tmp = os.path.expanduser('~')
-						tmp = os.path.join(tmp, "_InventorLoader_Dump")
-						if (not os.path.exists(tmp)):
-							try:
-								os.mkdir(tmp)
-								logWarning(u"Can't locate system's TEMP folder! - using '%s'" %(tmp))
-							except:
-								tmp = None
-			if (not tmp is None):
-				ifile = os.path.splitext(os.path.basename(anyInputFile))
-				_dump_folder = os.path.join(tmp, "%s_%s" %(ifile[0], ifile[1][1:]))
-				try:
-					if (not os.path.exists(_dump_folder)):
-						os.mkdir(_dump_folder)
-					else:
-						cleanDumpFolder()
-				except:
-					_dump_folder = None
-			if (_dump_folder is None):
-				logWarning(u"Can't locate any dump folder! Ignoring dump files!")
-			else:
-				logWarning(u"Using TEMP folder for dumping files: '%s'" %(_dump_folder))
-
+		base = os.path.join(tempfile.gettempdir(), "InventorLoader")
+	_dump_folder = os.path.join(base, sub)
+	try:
+		if (os.path.exists(_dump_folder)):
+			cleanDumpFolder()
+		else:
+			os.makedirs(_dump_folder)
+	except Exception:
+		_dump_folder = tempfile.mkdtemp(prefix="InventorLoader_")
+	return
 
 def setInventorFile(file):
 	global _inventor_file

@@ -150,7 +150,7 @@ def importModel(root):
 	_failedLumps = []
 	acis = getReader()
 	bodies = resolveNodes(acis)
-	stepfile = export(acis.name, acis.header, bodies)
+	stepfiles = _exportPerBody(acis, bodies)
 	doc = FreeCAD.ActiveDocument
 	before = set(o.Name for o in doc.Objects)
 	for body in bodies:
@@ -159,13 +159,25 @@ def importModel(root):
 		logWarning(u"    %d lump(s) not closed via SAT (%s) - using STEP conversion" % (len(_failedLumps), ", ".join(_failedLumps[:5])))
 		for n in [o.Name for o in doc.Objects if o.Name not in before and o.TypeId == "Part::Feature"]:
 			doc.removeObject(n)
-		_addStep(group=root, doc=doc, name=acis.name, stepfile=stepfile)
+		_addStep(root, doc, acis.name, stepfiles)
 	return
 
-def _addStep(group, doc, name, stepfile):
-	shape = Part.read(stepfile)
+def _addStep(group, doc, name, stepfiles):
+	"""Read the STEP file(s) crash-safe (helper process), close into solids, add to doc."""
+	import importerSafeRead
+	if isinstance(stepfiles, str):
+		stepfiles = [stepfiles]
+	shapes = importerSafeRead.read_all(stepfiles)
+	parts = [sh for sh in (shapes.get(f) for f in stepfiles) if sh is not None and not sh.isNull()]
+	skipped = len([f for f in stepfiles if shapes.get(f) is None])
+	if not parts:
+		logWarning(u"    no geometry could be converted for %s" % name)
+		return
+	shape = parts[0] if len(parts) == 1 else Part.Compound(parts)
 	shape, report = makeSolids(shape)
 	logInfo(u"    STEP: %(solids)d solid(s), %(open_shells)d open shell(s), %(fixed)d fixed" % report)
+	if skipped:
+		logWarning(u"    %d of %d bodies skipped (see warnings above)" % (skipped, len(stepfiles)))
 	label = (group.Label if group is not None else doc.Label).lstrip('_')   # part (file) name
 	solids = shape.Solids if shape.Solids else []
 	if solids and not report["open_shells"] and len(solids) > 1:
@@ -175,12 +187,18 @@ def _addStep(group, doc, name, stepfile):
 		o = addShape(doc, group, name, shape, label=label)
 		o.Label = label
 
+def _exportPerBody(acis, bodies):
+	"""One STEP file per ACIS body, so a single bad body cannot spoil the rest."""
+	if len(bodies) <= 1:
+		return [export(acis.name, acis.header, bodies)]
+	return [export("%s_%d" % (acis.name, k + 1), acis.header, [b]) for k, b in enumerate(bodies)]
+
 def convertModel(group, docName):
 	"""STEP strategy: ACIS -> STEP -> OCC reader (no GUI importer), then sew/close into solids."""
 	acis = getReader()
 	bodies = resolveNodes(acis)
-	stepfile = export(acis.name, acis.header, bodies)
-	_addStep(group, FreeCAD.getDocument(docName), acis.name, stepfile)
+	stepfiles = _exportPerBody(acis, bodies)
+	_addStep(group, FreeCAD.getDocument(docName), acis.name, stepfiles)
 
 def readText(fileName):
 	global _fileName
