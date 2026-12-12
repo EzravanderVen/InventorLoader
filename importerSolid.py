@@ -120,6 +120,9 @@ def _recognize(doc, root, obj):
 	if not prm.GetBool("recognizeFeatures", True):
 		return obj
 	body = None
+	# booleans in the recognizers (e.g. filling holes) can raise tolerances of the input shape in
+	# place (shared TShapes); keep an independent copy to restore the imported geometry (#83)
+	saved = obj.Shape.copy()
 	# order: contour flange (as Inventor models it) -> base + flanges -> prismatic PartDesign
 	for modname in ('importerContourFlange', 'importerSheetMetal', 'importerRecognize'):
 		if body is not None:
@@ -131,6 +134,7 @@ def _recognize(doc, root, obj):
 			logWarning(u"    %s failed for '%s': %s" % (modname, obj.Label, e))
 			body = None
 	if body is None:
+		obj.Shape = saved
 		return obj
 	label = obj.Label
 	doc.removeObject(obj.Name)
