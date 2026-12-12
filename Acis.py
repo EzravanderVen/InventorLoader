@@ -826,14 +826,42 @@ def eliminateOuterFaces(faces, edges):
 	if (len(_faces) == 1):
 		return _faces[0]
 
+	candidates = []
 	for face in _faces:
 		matching = True
 		for edge in edges:
 			if (not isSeam(edge, face)):
 				matching = False
 		if (matching):
-			return face
-	return None
+			candidates.append(face)
+	if (len(candidates) > 1):
+		# isSeam only compares the underlying curves: the circles bounding a partial torus lie on
+		# both halves the fuse produces, so the first match was the wrong half half of the time
+		# (#70). Take the face that really contains the edges (points inside each edge's range).
+		samples = _edgeSamples(edges)
+		if (samples):
+			return min(candidates, key=lambda face: _distanceSum(face, samples))
+	return candidates[0] if candidates else None
+
+def _edgeSamples(edges):
+	points = []
+	for shape in edges:
+		for edge in shape.Edges:
+			try:
+				a, b = edge.FirstParameter, edge.LastParameter
+				points += [Part.Vertex(edge.valueAt(a + (b - a) * t)) for t in (0.25, 0.5, 0.75)]
+			except Exception:
+				pass
+	return points
+
+def _distanceSum(face, samples):
+	d = 0.0
+	for v in samples:
+		try:
+			d += face.distToShape(v)[0]
+		except Exception:
+			d += 1e10
+	return d
 
 def createCircle(center, normal, radius):
 	circle = Part.Circle(center, normal, radius.Length)

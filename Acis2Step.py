@@ -306,7 +306,9 @@ def __create_b_spline_curve(spline):
 			if (spline.rational):
 				p0 = BOUNDED_CURVE()
 				p1 = B_SPLINE_CURVE(name=None, degree=degree, points=points, form='UNSPECIFIED', closed=closed, selfIntersecting=False)
-				p2 = B_SPLINE_CURVE_WITH_KNOTS(name='', mults=mults, knots=knots, form2='UNSPECIFIED', closed=closed)
+				# complex entity: only the attributes of the subtype itself (no name, no closed flag) -
+				# the extra '',.F. made OCC's STEP reader fail or crash on rational intcurves (#79)
+				p2 = B_SPLINE_CURVE_WITH_KNOTS(mults=mults, knots=knots, form2='UNSPECIFIED')
 				p3 = CURVE()
 				p4 = GEOMETRIC_REPRESENTATION_ITEM()
 				p5 = RATIONAL_B_SPLINE_CURVE(spline.weights)
@@ -431,11 +433,31 @@ CREATE_CURVE_INT ={
 	'sss_int_cur':         _createCurveIntSSS,
 }
 
+def _getCurveSpline(acisCurve):
+	"""The exact B-spline of an intcurve; for 'ref' curves the one of the referenced curve (#79).
+	Without it a 'ref' to an int_int_cur was built from its pcurve on the first surface: OCC's
+	3D approximation of that is a high-degree curve that runs far off the edge (self-intersecting
+	wires, faces with mm-sized tolerances, open shell)."""
+	cur = acisCurve
+	for k in range(16): # ref chains are short; guard against cycles
+		if (cur is None):
+			return None
+		spline = getattr(cur, 'spline', None)
+		if (spline):
+			return spline
+		if (getattr(cur, 'subtype', None) != 'ref'):
+			return None
+		ref = cur.curve
+		if ((ref is not None) and (not isinstance(ref, Acis.Curve))):
+			ref = ref.getCurve()
+		cur = ref
+	return None
+
 #MC vecchio/nuovo mergiato
 def _createCurveInt(acisCurve):
 	global _curveBSplines
 	shape = acisCurve.build() # fa il build con Part, va benissimo
-	spline = acisCurve.spline
+	spline = _getCurveSpline(acisCurve)
 	if (spline):
 		curve = __create_b_spline_curve(spline)
 		return curve
