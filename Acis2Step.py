@@ -544,18 +544,52 @@ def _createCurve(acisCurve):
 		return _createCurveStraight(acisCurve)
 	return None
 
+def _isInPinchedLoop(acisCoEdge):
+	"""True if this coedge or one of its partners lies in a loop together with other coedges."""
+	ce, seen = acisCoEdge, set()
+	while (ce is not None) and (ce.index not in seen):
+		seen.add(ce.index)
+		loop = ce.getOwner()
+		if (isinstance(loop, Acis.Loop) and len(loop.getCoEdges()) > 1):
+			return True
+		ce = ce.getPartner()
+	return False
+
+def _splitClosedEdge(acisEdge, acisCurve, p1, curve):
+	"""A closed edge (start vertex == end vertex) inside a loop with other edges makes the loop
+	pass its vertex twice (e.g. a full circle at a hole rim touched by a cut). OCC cannot tell
+	the two parameters of such a vertex apart (BRepCheck reports a self-intersecting wire where
+	another edge touches the circle there, #83). Split the circle/ellipse at the opposite point
+	into two edges; all faces sharing the edge get the same two halves."""
+	if (not isinstance(acisCurve, Acis.CurveEllipse)):
+		return None
+	pm = _createVertexPoint(acisCurve.center * 2 - acisEdge.getStart())
+	if (pm is p1):
+		return None
+	sense = (acisEdge.sense == 'forward')
+	return (_createEdgeCurve(p1, pm, curve, sense), _createEdgeCurve(pm, p1, curve, sense))
+
 def _createCoEdge(acisCoEdge):
+	"""Return the list of ORIENTED_EDGEs for the coedge (usually one)."""
 	acisEdge  = acisCoEdge.getEdge()
 	acisCurve = acisEdge.getCurve()
 	curve     = _createCurve(acisCurve)
 	if (curve):
-		oe = ORIENTED_EDGE((acisCoEdge.sense == 'forward'))
+		forward = (acisCoEdge.sense == 'forward')
 		p1 = _createVertexPoint(acisEdge.getStart())
 		p2 = _createVertexPoint(acisEdge.getEnd())
-		e  = _createEdgeCurve(p1, p2, curve, (acisEdge.sense == 'forward'))
-		oe.edge = e
-		return oe
-	return None
+		halves = _splitClosedEdge(acisEdge, acisCurve, p1, curve) if (p1 is p2 and _isInPinchedLoop(acisCoEdge)) else None
+		if (halves):
+			oes = []
+			for e in (halves if forward else reversed(halves)):
+				oe = ORIENTED_EDGE(forward)
+				oe.edge = e
+				oes.append(oe)
+			return oes
+		oe = ORIENTED_EDGE(forward)
+		oe.edge = _createEdgeCurve(p1, p2, curve, (acisEdge.sense == 'forward'))
+		return [oe]
+	return []
 
 def _createBoundaries(acisLoops):
 	boundaries = []
@@ -564,9 +598,7 @@ def _createBoundaries(acisLoops):
 		coedges = acisLoop.getCoEdges()
 		edges = []
 		for acisCoEdge in coedges:
-			edge = _createCoEdge(acisCoEdge)
-			if (edge):
-				edges.append(edge)
+			edges += _createCoEdge(acisCoEdge)
 		if (len(edges) > 0):
 			face = FACE_BOUND('', True)
 			loop = EDGE_LOOP('', edges)

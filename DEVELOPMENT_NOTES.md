@@ -95,8 +95,8 @@ Open:
 ## Upstream issues (github.com/jmplonka/InventorLoader, checked 2026-12-09)
 Tested with the attached files (original master vs this branch, default import):
 - #95, #90, #85: master crashes (SAT) / gives one open shell (STEP); branch: one valid solid. **Resolved.**
-- #83: master crashes / 12 open shells; branch: no crash, 5 valid solids, main body still open
-  (ACIS→STEP gaps) - **improved, not resolved**.
+- #83: master crashes / 12 open shells; branch: main body one valid closed solid (101 faces,
+  24844 mm³) + the 5 knock-out discs. **Resolved** (see issue round 2).
 Addressed by this branch, not re-tested with the reporter's file: #52 (.iam import), #80 / #59 (crashes:
 crash-safe STEP reading), #70 (untrimmed faces now fall back to STEP), #92 (ezdxf: installed by hand).
 Still open and related: #91 / #108 (dependency installer; fix: pip --target AdditionalPythonPackages,
@@ -112,7 +112,7 @@ list deps in package.xml), #43 (sketch constraints), #89 (Inventor 2009), #71 (G
 | #71 GFA hang | hang fixed; helix surfaces still not converted | reporter's file: finishes in < 2 s with a clear message (ACIS `helix_spl_circ` unsupported in Acis2Step) |
 | #43 sketch constraints | improved | recognizer sketches get coincident / horizontal / vertical / radius / diameter; kept only if the solver does not move anything |
 | #89 Inventor 2009 | attempted, untested | v11..13 (2006–2009) are now tried with a warning instead of refused; no test file |
-| #83 sheet-metal box | improved, not fixed | one converted face has a self-intersecting wire (ellipse cut on a cylinder); needs Acis2Step work |
+| #83 sheet-metal box | fixed | hole bores whose notch cut (plane ∩ cylinder = ellipse) touches the rim circle tangentially: the ACIS loop runs through the closed rim-circle edge's vertex twice and OCC's wire check confuses the two parameters of that vertex ("self-intersecting wire"). Acis2Step now splits such closed circle/ellipse edges at the opposite point. Also: recognizer booleans changed tolerances of the imported shape in place -> `_recognize` restores a copy |
 Heavy OCC work (STEP read, sewing, repair) now runs in the helper with a per-body time limit (120 s) and a
 retry without repair.
 
