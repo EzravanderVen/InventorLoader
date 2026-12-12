@@ -77,5 +77,24 @@ def add_basic(sk):
 	if not ok:
 		while sk.ConstraintCount > n0:
 			sk.delConstraint(sk.ConstraintCount - 1)
+		_restore(sk, geo, before)
 		return 0
 	return sk.ConstraintCount - n0
+
+
+def _restore(sk, geo, before):
+	"""Put the geometry back where it was before solving: removing the rejected constraints does
+	not undo what the solver already moved."""
+	try:
+		sk.Geometry = geo
+	except Exception:
+		pass
+	after = _snapshot(sk)
+	if len(after) == len(before) and all(a.sub(b).Length < 1e-9 for a, b in zip(before, after)):
+		return
+	# fallback: rebuild the sketch from the saved geometry and its own (pre-existing) constraints
+	own = list(sk.Constraints)
+	sk.deleteAllGeometry()
+	sk.addGeometry(geo)
+	if own:
+		sk.addConstraint(own)

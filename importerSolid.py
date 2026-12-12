@@ -88,6 +88,10 @@ def addShape(doc, root, name, shape, placement=None, label=None):
 	obj = doc.addObject("Part::Feature", name)
 	if label:
 		obj.Label = label
+		if obj.Label != label:
+			# FreeCAD made the label unique by counting up its trailing digits (the part's
+			# group carries the same name): remember the real part name for messages/labels
+			INTENDED[obj.Name] = label
 	if root is not None:
 		root.addObject(obj)
 	valid = shape.isValid()
@@ -103,6 +107,12 @@ def addShape(doc, root, name, shape, placement=None, label=None):
 
 
 LABELS = {}   # object name -> part label (re-applied after GUI updates, see importerIL._open)
+INTENDED = {} # object name -> label it was given, when FreeCAD changed it to make it unique
+
+
+def label_of(obj):
+	"""The part name `obj` was created with (obj.Label may carry FreeCAD's uniqueness counter)."""
+	return INTENDED.get(obj.Name, obj.Label)
 
 
 def relabel(doc):
@@ -111,6 +121,7 @@ def relabel(doc):
 		if o is not None and o.Label != label:
 			o.Label = label
 	LABELS.clear()
+	INTENDED.clear()
 
 
 def _recognize(doc, root, obj):
@@ -128,11 +139,12 @@ def _recognize(doc, root, obj):
 			mod = __import__(modname)
 			body = mod.rebuild(doc, obj, root)
 		except Exception as e:
-			logWarning(u"    %s failed for '%s': %s" % (modname, obj.Label, e))
+			logWarning(u"    %s failed for '%s': %s" % (modname, label_of(obj), e))
 			body = None
 	if body is None:
 		return obj
-	label = obj.Label
+	label = label_of(obj)
+	INTENDED.pop(obj.Name, None)
 	doc.removeObject(obj.Name)
 	body.Label = label
 	LABELS[body.Name] = label

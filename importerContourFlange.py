@@ -21,6 +21,14 @@ def _log(msg):
 		pass
 
 
+def _label(obj):
+	try:
+		from importerSolid import label_of
+		return label_of(obj)
+	except Exception:
+		return obj.Label
+
+
 def collect(model):
 	"""Inventor contour flanges: [{'name', 'lengths': sorted sketch line lengths in mm}]."""
 	out = []
@@ -288,6 +296,6 @@ def rebuild(doc, obj, group=None):
 		if o is not final and o.ViewObject is not None:
 			o.ViewObject.Visibility = False
 	_log(u"    '%s': rebuilt as contour flange (%d sketch lines %s, t=%g, R=%g, length %g) + %d hole(s)%s"
-	     % (obj.Label, len(pts) - 1, _side_lengths(pts), rc["T"], rc["R"], rc["length"], len(rc["holes"]),
+	     % (_label(obj), len(pts) - 1, _side_lengths(pts), rc["T"], rc["R"], rc["length"], len(rc["holes"]),
 	        " - sketch side as in Inventor" if inv and _side_lengths(pts) == inv.get('lengths') else ""))
 	return final

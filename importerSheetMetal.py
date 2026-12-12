@@ -34,6 +34,14 @@ def _log(msg):
 		pass
 
 
+def _label(obj):
+	try:
+		from importerSolid import label_of
+		return label_of(obj)
+	except Exception:
+		return obj.Label
+
+
 def available():
 	try:
 		import SheetMetalBaseCmd, SheetMetalCmd  # noqa
@@ -518,7 +526,7 @@ def rebuild(doc, obj, group=None):
 		return None
 	final, created = None, []
 	try:
-		final, created = build(doc, recipe, obj.Label, group, target=shape)
+		final, created = build(doc, recipe, _label(obj), group, target=shape)
 	except Exception as e:
 		_log(u"    sheet metal build failed: %s" % e)
 		final = None
@@ -577,7 +585,7 @@ def rebuild(doc, obj, group=None):
 				ok = matches(final.Shape, shape)
 				if ok:
 					_log(u"    '%s': rebuilt as SheetMetal (t=%.3g, R=%.3g, %d flange(s)); correction %.1f mm3"
-					     % (obj.Label, recipe["T"], recipe["R"], len(recipe["flanges"]), corr))
+					     % (_label(obj), recipe["T"], recipe["R"], len(recipe["flanges"]), corr))
 					if zones is not None:
 						res = final.Shape
 						dev = res.cut(shape).common(zones).Volume + shape.cut(res).common(zones).Volume

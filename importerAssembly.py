@@ -134,7 +134,10 @@ def build(doc, info, iam_path, import_part):
 			continue
 		path = resolve(base, info['files'], iam_dir)
 		if path is None:
-			logWarning(u"    component '%s' not found next to %s" % (base, iam_path))
+			stored = [p for p in info['files'] if os.path.splitext(re.split(r'[\\/]', p)[-1])[0].lower() == base.lower()]
+			n = len([o for o in info['occurrences'] if o[1] == base])
+			logWarning(u"    component '%s' not found next to %s - %d occurrence(s) left out%s"
+			           % (base, iam_path, n, (u"; Inventor saved it as %s - copy that file next to the assembly" % stored[0]) if stored else u""))
 			containers[base] = None
 			continue
 		logAlways(u"    component %s <- %s" % (base, path))

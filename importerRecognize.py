@@ -24,6 +24,14 @@ def _log(msg):
 		pass
 
 
+def _label(obj):
+	try:
+		from importerSolid import label_of
+		return label_of(obj)
+	except Exception:
+		return obj.Label
+
+
 def _parallel(a, b, tol=1e-7):
 	return a.cross(b).Length < tol
 
@@ -252,9 +260,16 @@ def _sketch_from_face(sk, face, placement):
 			if e.isClosed():
 				sk.addGeometry(circ)
 			else:
-				# re-express the arc on a +Z circle so its direction is consistent
+				# 3-point arc in sketch coordinates, always counter-clockwise (+Z)
 				p1, pm, p2 = e.Vertexes[0].Point, e.valueAt(sum(e.ParameterRange) / 2), e.Vertexes[-1].Point
-				sk.addGeometry(Part.Arc(V(p1.x, p1.y, 0), V(pm.x, pm.y, 0), V(p2.x, p2.y, 0)))
+				arc = Part.Arc(V(p1.x, p1.y, 0), V(pm.x, pm.y, 0), V(p2.x, p2.y, 0)).toShape().Curve
+				if arc.Axis.z < 0:
+					# clockwise (e.g. a concave fillet): Sketcher's solver treats arcs as counter-
+					# clockwise and would flip it to the complementary arc -> reverse the points
+					arc = Part.Arc(V(p2.x, p2.y, 0), V(pm.x, pm.y, 0), V(p1.x, p1.y, 0))
+				else:
+					arc = Part.Arc(V(p1.x, p1.y, 0), V(pm.x, pm.y, 0), V(p2.x, p2.y, 0))
+				sk.addGeometry(arc)
 		else:
 			g = c.trim(*e.ParameterRange) if hasattr(c, 'trim') else e.Curve
 			sk.addGeometry(g)
@@ -350,7 +365,7 @@ def rebuild(doc, obj, group=None):
 	try:
 		body, threaded = build(doc, recipe, "Body", group)
 	except Exception as e:
-		_log(u"    feature rebuild failed for '%s': %s" % (obj.Label, e))
+		_log(u"    feature rebuild failed for '%s': %s" % (_label(obj), e))
 		for o in list(doc.Objects):
 			if o.Name.startswith(("Body", "Profile", "Pad", "Hole", "Saddle")) and o.Name not in before:
 				try:
@@ -370,14 +385,14 @@ def rebuild(doc, obj, group=None):
 		for o in reversed(body.Group):
 			doc.removeObject(o.Name)
 		doc.removeObject(body.Name)
-		_log(u"    '%s': feature rebuild did not match, keeping imported solid" % obj.Label)
+		_log(u"    '%s': feature rebuild did not match, keeping imported solid" % _label(obj))
 		return None
-	body.Label = obj.Label
+	body.Label = _label(obj)
 	if threaded:
 		import importerThreads
 		importerThreads.to_freecad_core(doc, threaded)
 		for h, std in threaded:
 			if std:
 				_log(u"    %s: core %.3f mm (Inventor) -> %.3f mm (FreeCAD standard tap drill)" % (h.Label, h.InventorCoreDiameter.Value, std))
-	_log(u"    '%s': rebuilt as Sketch + Pad + %d hole feature(s)" % (obj.Label, len(recipe["holes"])))
+	_log(u"    '%s': rebuilt as Sketch + Pad + %d hole feature(s)" % (_label(obj), len(recipe["holes"])))
 	return body
