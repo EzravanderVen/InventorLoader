@@ -5,7 +5,7 @@ importerSAT.py:
 Collection of classes necessary to read and analyse Autodesk (R) Invetor (R) files.
 '''
 
-import os, FreeCAD, Part, ImportGui, io
+import os, FreeCAD, Part, io   # no GUI modules: also used by the console helper (importerSafeRead)
 from importerSolid import makeSolids, addShape
 import Acis
 from importerUtils   import logInfo, logWarning, logAlways, chooseImportStrategyAcis, STRATEGY_SAT, STRATEGY_NATIVE, STRATEGY_STEP, setDumpFolder, getDumpFolder
@@ -123,6 +123,31 @@ def buildBody(root, node):
 			buildWire(root, wire, transform)
 	return
 
+def buildBodyShape(body):
+	"""SAT route for one ACIS body without a document (used by the console helper process, see
+	importerSafeRead.build_sat_all): the faces of all lumps, placed by the body's transform.
+	Returns (shape or None, number of faces that could not be trimmed)."""
+	failures_before = Acis.FACE_FAILURES[0]
+	faces = []
+	for lump in body.getLumps():
+		for shell in lump.getShells():
+			for face in shell.getFaces():
+				try:
+					surface = face.build()
+				except Exception as e:
+					logWarning(u"    face %s not built: %s" % (getattr(face, 'index', '?'), e))
+					surface = None
+				if (surface):
+					faces.extend(surface.Faces if hasattr(surface, 'Faces') else [surface])
+	failed = Acis.FACE_FAILURES[0] - failures_before
+	if (not faces):
+		return None, failed
+	shape = Part.Compound(faces)
+	transform = body.getTransform()
+	if (transform is not None):
+		shape.Placement = transform.getPlacement()
+	return shape, failed
+
 def resolveNodes(acis):
 	init()
 	bodies = []
@@ -132,6 +157,8 @@ def resolveNodes(acis):
 		name = _getSatFileName(acis.name)
 		dumpSat(name, acis)
 	for record in acis.getRecords():
+		if (record is None):   # gap in the record indices (SAT text file read back)
+			continue
 		if (record.name in ['Begin-of-ACIS-History-Data', 'End-of-ACIS-History-Section', 'End-of-ACIS-data']):
 			break
 		entity = createEntity(record)
@@ -162,12 +189,69 @@ def importModel(root):
 		_addStep(root, doc, acis.name, stepfiles)
 	return
 
-def _addStep(group, doc, name, stepfiles):
-	"""Read the STEP file(s) crash-safe (helper process), close into solids, add to doc."""
+def _isClosedSolid(shape):
+	"""True if every face of `shape` belongs to a solid and the shape is valid."""
+	if shape is None or shape.isNull() or not shape.Solids:
+		return False
+	if sum(len(so.Faces) for so in shape.Solids) != len(shape.Faces):
+		return False
+	return shape.isValid()
+
+def _describe(shape):
+	if shape is None:
+		return u"crash or time-out"
+	nso = len(shape.Solids)
+	owned = set(f.hashCode() for so in shape.Solids for f in so.Faces)
+	loose = len([f for f in shape.Faces if f.hashCode() not in owned])
+	return u"%d solid(s), %d face(s) not closed%s" % (nso, loose, u"" if shape.isValid() else u", invalid")
+
+def _satSecondChance(shapes, stepfiles, bodysets, satfile, nbodies):
+	"""Bodies whose STEP result is not a closed valid solid (open shells, invalid, crash or
+	time-out) are built again via the SAT route in the helper process. The SAT result replaces
+	the STEP result only if it is a closed valid solid, or if STEP gave nothing at all."""
+	import importerSafeRead
+	# bodies without faces (wire / sketch bodies) are no candidates; a crash or time-out (None) is one
+	bad = [f for f in stepfiles if not _isClosedSolid(shapes.get(f))
+	       and (shapes.get(f) is None or (not shapes[f].isNull() and shapes[f].Faces))]
+	for f in stepfiles:
+		if f not in bad:
+			logInfo(u"    body %s: STEP route (closed solid)" % os.path.basename(f))
+	if not bad:
+		return shapes
+	if callable(satfile):
+		satfile = satfile()
+	if not satfile or not os.path.isfile(satfile):
+		logWarning(u"    SAT second chance not possible (no SAT file) for %s" % ", ".join(os.path.basename(f) for f in bad))
+		return shapes
+	logInfo(u"    %d body(ies) not closed via STEP - trying the SAT route" % len(bad))
+	sat = importerSafeRead.build_sat_all(satfile, dict((f, bodysets[stepfiles.index(f)]) for f in bad), nbodies)
+	for f in bad:
+		b, step, res = os.path.basename(f), shapes.get(f), sat.get(f)
+		shape, report = res if res is not None else (None, {})
+		ok = _isClosedSolid(shape)
+		if ok or (step is None and shape is not None and not shape.isNull() and shape.Solids):
+			shapes[f] = shape
+			logWarning(u"    body %s: SAT route used (STEP: %s; SAT: %s%s)" % (b, _describe(step), _describe(shape),
+			           u", %d untrimmed face(s)" % report.get('face_failures', 0) if report.get('face_failures') else u""))
+		elif step is None:
+			logWarning(u"    body %s: STEP and SAT route failed (SAT: %s)" % (b, _describe(shape)))
+		else:
+			logWarning(u"    body %s: STEP route kept (STEP: %s; SAT: %s)" % (b, _describe(step), _describe(shape)))
+	return shapes
+
+def _addStep(group, doc, name, stepfiles, bodysets=None, satfile=None, nbodies=0):
+	"""Read the STEP file(s) crash-safe (helper process), close into solids, add to doc.
+	With `bodysets` (ACIS body indices per STEP file) and `satfile` (ACIS data file, or a function
+	that writes it), bodies that do not become closed solids get a second chance via the SAT route."""
 	import importerSafeRead
 	if isinstance(stepfiles, str):
 		stepfiles = [stepfiles]
 	shapes = importerSafeRead.read_all(stepfiles)
+	if bodysets is not None:
+		try:
+			shapes = _satSecondChance(shapes, stepfiles, bodysets, satfile, nbodies)
+		except Exception as e:
+			logWarning(u"    SAT second chance failed: %s" % e)
 	parts = [sh for sh in (shapes.get(f) for f in stepfiles) if sh is not None and not sh.isNull()]
 	skipped = len([f for f in stepfiles if shapes.get(f) is None])
 	if not parts:
@@ -209,7 +293,25 @@ def convertModel(group, docName):
 	acis = getReader()
 	bodies = resolveNodes(acis)
 	stepfiles = _exportPerBody(acis, bodies)
-	_addStep(group, FreeCAD.getDocument(docName), acis.name, stepfiles)
+	bodysets = [list(range(len(bodies)))] if len(bodies) <= 1 else [[k] for k in range(len(bodies))]
+	_addStep(group, FreeCAD.getDocument(docName), acis.name, stepfiles, bodysets, lambda: _satSource(acis), len(bodies))
+
+def _satSource(acis):
+	"""The ACIS data as a file for the helper process: the original binary stream (exact; the SAT
+	text dump loses precision and does not read back completely), else the imported file itself."""
+	data = getattr(acis, '_data', None)
+	if isinstance(data, (bytes, bytearray)) and getDumpFolder():
+		try:
+			sab = os.path.join(getDumpFolder(), "%s_route.sab" % acis.name)
+			with open(sab, 'wb') as f:
+				f.write(data)
+			return sab
+		except Exception as e:
+			logWarning(u"    can't write the ACIS data for the SAT route: %s" % e)
+	src = globals().get('_fileName')
+	if src and os.path.splitext(src)[1].lower() in ('.sat', '.sab') and os.path.isfile(src):
+		return src
+	return None
 
 def readText(fileName):
 	global _fileName

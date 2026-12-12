@@ -33,6 +33,9 @@ OpenCASCADE 7.9, Python 3.14 on Linux.
 - Native strategy: objects a PartDesign Body does not accept (e.g. `Part::Extrusion`) are no longer
   added to it (#109).
 - Working/dump files go to the system temp folder instead of next to the imported file.
+- STEP strategy: a body that does not become a closed valid solid (open shells, crash, time-out) gets a
+  second chance via the SAT route in the helper process; the SAT result is used only if it is a closed
+  valid solid (or STEP gave nothing). The log names the route used per body.
 
 ### Native features from the imported geometry (verified exact against the imported solid)
 - Prismatic parts → Sketch + Pad, cross holes → Pocket, saddle cuts → SubtractiveCylinder.
