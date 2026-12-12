@@ -202,7 +202,9 @@ def _exportPerBody(acis, bodies):
 	"""One STEP file per ACIS body, so a single bad body cannot spoil the rest."""
 	if len(bodies) <= 1:
 		return [export(acis.name, acis.header, bodies)]
-	return [export("%s_%d" % (acis.name, k + 1), acis.header, [b]) for k, b in enumerate(bodies)]
+	# '.sat' is stripped again by export(); without it a dot in the name (F3D: 'BREP.<uid>') would
+	# swallow the suffix and all bodies would be written to the same STEP file (#79)
+	return [export("%s_%d.sat" % (acis.name, k + 1), acis.header, [b]) for k, b in enumerate(bodies)]
 
 def convertModel(group, docName):
 	"""STEP strategy: ACIS -> STEP -> OCC reader (no GUI importer), then sew/close into solids."""

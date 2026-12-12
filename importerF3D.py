@@ -15,6 +15,7 @@ from importerConstants import VAL_DATETIME, VAL_ENUM, VAL_GUESS, VAL_REF, VAL_ST
 import traceback
 
 smb_files = []
+smb_plain = []
 bulk_data = None
 meta_data = None
 
@@ -57,7 +58,7 @@ def _set_thumbnail(f3d, path):
 	return result
 
 def _dump_SMB(f3d, path):
-	global smb_files
+	global smb_files, smb_plain
 	result = False
 	name = path.split('/')[-1]
 	if (name):
@@ -76,6 +77,8 @@ def _dump_SMB(f3d, path):
 				dumpSat(name[0:name.rfind('.')], reader)
 				if (name[-3:].lower() != 'smb'):
 					smb_files.append(reader)
+				else:
+					smb_plain.append(reader)   # used only if the file has no .smbh (#74)
 	return result
 
 def get_manifest_item(data, offset):
@@ -158,6 +161,7 @@ def read_manifest(f3d, path):
 def read(filename):
 	global smb_files, bulk_data, sketches, refs
 	smb_files.clear()
+	smb_plain.clear()
 	sketches.clear()
 	refs = []
 	result = is_zipfile(filename)
@@ -178,6 +182,8 @@ def read(filename):
 				if (_dump_SMB(f3d, name)):
 					result = True
 
+		if (not smb_files):   # designs without history only have .smb bodies (#74)
+			smb_files.extend(smb_plain)
 		bulk_data = (data, meta)
 		f3d.close()
 	return result
