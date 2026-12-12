@@ -146,7 +146,9 @@ def _importComponent(path, doc):
 		members = list(getattr(group, 'Group', []))
 		finals = [o for o in members if o.Name in importerSolid.LABELS]
 		if not finals:
-			finals = [o for o in members if o.TypeId in ('PartDesign::Body', 'Part::Feature')]
+			# hidden leftovers ('(open surfaces)', '(partial SAT)') never stand in for the part
+			finals = [o for o in members if o.TypeId in ('PartDesign::Body', 'Part::Feature')
+			          and not o.Label.endswith((' (open surfaces)', ' (partial SAT)'))]
 		if len(finals) == 1:
 			part = finals[0]
 			if len(members) == 1:

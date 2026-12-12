@@ -205,10 +205,11 @@ def _describe(shape):
 	loose = len([f for f in shape.Faces if f.hashCode() not in owned])
 	return u"%d solid(s), %d face(s) not closed%s" % (nso, loose, u"" if shape.isValid() else u", invalid")
 
-def _satSecondChance(shapes, stepfiles, bodysets, satfile, nbodies):
+def _satSecondChance(shapes, stepfiles, bodysets, satfile, nbodies, partial=None):
 	"""Bodies whose STEP result is not a closed valid solid (open shells, invalid, crash or
 	time-out) are built again via the SAT route in the helper process. The SAT result replaces
-	the STEP result only if it is a closed valid solid, or if STEP gave nothing at all."""
+	the STEP result only if it is a closed valid solid. If STEP gave nothing and SAT only part of
+	the body, that part goes into `partial` (shown hidden, never as the part itself)."""
 	import importerSafeRead
 	# bodies without faces (wire / sketch bodies) are no candidates; a crash or time-out (None) is one
 	bad = [f for f in stepfiles if not _isClosedSolid(shapes.get(f))
@@ -229,7 +230,11 @@ def _satSecondChance(shapes, stepfiles, bodysets, satfile, nbodies):
 		b, step, res = os.path.basename(f), shapes.get(f), sat.get(f)
 		shape, report = res if res is not None else (None, {})
 		ok = _isClosedSolid(shape)
-		if ok or (step is None and shape is not None and not shape.isNull() and shape.Solids):
+		if not ok and step is None and partial is not None and shape is not None and not shape.isNull() and shape.Faces:
+			partial[f] = shape
+			logWarning(u"    body %s: STEP route failed, SAT route only partly (%s) - kept hidden as '(partial SAT)'"
+			           % (b, _describe(shape)))
+		elif ok:
 			shapes[f] = shape
 			logWarning(u"    body %s: SAT route used (STEP: %s; SAT: %s%s)" % (b, _describe(step), _describe(shape),
 			           u", %d untrimmed face(s)" % report.get('face_failures', 0) if report.get('face_failures') else u""))
@@ -247,11 +252,20 @@ def _addStep(group, doc, name, stepfiles, bodysets=None, satfile=None, nbodies=0
 	if isinstance(stepfiles, str):
 		stepfiles = [stepfiles]
 	shapes = importerSafeRead.read_all(stepfiles)
+	partial = {}
 	if bodysets is not None:
 		try:
-			shapes = _satSecondChance(shapes, stepfiles, bodysets, satfile, nbodies)
+			shapes = _satSecondChance(shapes, stepfiles, bodysets, satfile, nbodies, partial)
 		except Exception as e:
 			logWarning(u"    SAT second chance failed: %s" % e)
+	if partial:
+		# incomplete bodies: available for inspection, but hidden so they cannot pass for the part
+		plabel = (group.Label if group is not None else doc.Label).lstrip('_')
+		pl = list(partial.values())
+		r = addShape(doc, group, name + "_partial", pl[0] if len(pl) == 1 else Part.Compound(pl),
+		             label=plabel + " (partial SAT)")
+		if r.ViewObject is not None:
+			r.ViewObject.Visibility = False
 	parts = [sh for sh in (shapes.get(f) for f in stepfiles) if sh is not None and not sh.isNull()]
 	skipped = len([f for f in stepfiles if shapes.get(f) is None])
 	if not parts:
