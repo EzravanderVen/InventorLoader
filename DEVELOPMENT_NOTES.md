@@ -89,8 +89,24 @@ Open:
   files by the occurrence → document-descriptor reference instead of by name; bent pipe segments
   (sweep along a route) need a Sweep/Pipe recognizer; route .ipt files only contain sketches.
 - **Occurrence → file mapping by reference**, generally: today it's by name with a suffix fallback.
-- STEP-derived parts whose ACIS→STEP conversion crashes OCC (9103395): try the SAT route for that
-  body in the helper process as a second chance.
+- STEP-derived parts whose ACIS→STEP conversion crashes OCC (9103395): SAT second chance done (see
+  "SAT route as second chance" below), but the SAT route cannot close this part either.
+
+## SAT route as second chance (2026-12-12)
+STEP strategy (`importerSAT.convertModel` → `_addStep` → `_satSecondChance`): every body whose STEP
+result is not a closed valid solid (open shells, invalid, helper crash or time-out) is built again via
+the SAT route (`importerSAT.buildBodyShape`) in the helper process (`importerSafeRead.build_sat_all`,
+same per-body time limit and retry without repair). The helper reads the original binary ACIS stream
+(`<dump>/<name>_route.sab`); the SAT text dump does not read back completely (record gaps, precision).
+Rules: the SAT result replaces STEP only if it is a closed valid solid; if STEP gave nothing at all, a
+partial SAT result is used (valid solids shown, open surfaces hidden). Otherwise STEP is kept. Every
+body logs its route ("body X: STEP route (closed solid)" / "SAT route used" / "STEP route kept").
+Not used for the SAT strategy's own STEP fallback or F3D (no body mapping passed there).
+Results: 9103395 (OCC crashes on the STEP file in `Part.read`): before nothing, now a partial SAT
+result (1 small solid, 6 open surface groups hidden; SAT: 25/31 faces trimmed, ellipse/intcurve edges
+of this STEP-derived body do not meet). #83: STEP kept (SAT: 1 solid + 59 open faces, worse).
+Remaining SAT-route weaknesses (Acis.py): `Face.buildCoEdges` uses only the first loop; trimming via
+generalFuse + `eliminateOuterFaces` fails on many faces of STEP-derived bodies.
 
 ## Upstream issues (github.com/jmplonka/InventorLoader, checked 2026-12-09)
 Tested with the attached files (original master vs this branch, default import):
