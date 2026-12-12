@@ -11,7 +11,7 @@ The .iam parser already decodes everything needed; this module only uses it:
 Each referenced part is imported once (any strategy) into a hidden 'Components' group; every
 occurrence becomes an App::Link at the Inventor position inside an Assembly (grounded joints).
 '''
-import os, re
+import os, re, struct, uuid, collections
 import FreeCAD
 from importerUtils import logInfo, logWarning, logAlways
 
@@ -76,27 +76,120 @@ def collect(model, ufrx_raw):
 			if k and tf is not None:
 				pos_of[k[0]] = tf
 	occurrences = []
-	for slot in sorted(slot_of):
-		occ = slot_of[slot]
-		label = occ.name or ('Occurrence%d' % slot)
-		base = label.rsplit(':', 1)[0]
-		tf = pos_of.get(slot)
-		mat = _matrix(tf) if tf is not None else FreeCAD.Matrix()
-		occurrences.append((label, base, mat))
+	table = None
+	try:
+		table = occurrenceTable(ufrx_raw)
+	except Exception as e:
+		logWarning(u"    reading the occurrence table failed (%s) - components are found by name" % e)
+	if table is not None:
+		# by reference: occurrence -> referenced file (UFRxDoc), occurrence id = position slot
+		files, occs = table
+		for occ_id, file_id, order, inst in sorted(occs, key=lambda e: e[2]):
+			path = files[file_id]['path']
+			fname = re.split(r'[\\/]', path)[-1]   # exact file: 'X.ipt' and 'x.iam' may both exist
+			node = slot_of.get(occ_id)
+			label = (node.name if node is not None and node.name else None) or u"%s:%d" % (os.path.splitext(fname)[0], inst)
+			tf = pos_of.get(occ_id)
+			mat = _matrix(tf) if tf is not None else FreeCAD.Matrix()
+			occurrences.append((label, fname, mat))
+		logInfo(u"    %d occurrence(s) of %d file(s) mapped by reference" % (len(occurrences), len(files)))
+	else:
+		for slot in sorted(slot_of):
+			occ = slot_of[slot]
+			label = occ.name or ('Occurrence%d' % slot)
+			base = label.rsplit(':', 1)[0]
+			tf = pos_of.get(slot)
+			mat = _matrix(tf) if tf is not None else FreeCAD.Matrix()
+			occurrences.append((label, base, mat))
 	if not occurrences:
 		return None
 	return {'occurrences': occurrences, 'files': referencedFiles(ufrx_raw)}
+
+
+def _text16(b, i):
+	n = struct.unpack_from('<I', b, i)[0]
+	if n > 2000:
+		raise ValueError('text length')
+	return b[i + 4:i + 4 + 2 * n].decode('utf-16le'), i + 4 + 2 * n
+
+
+def _invFile(b, i):
+	"""One referenced-file record of the UFRxDoc stream (see importerUFRxDoc.readInvFile)."""
+	r = {}
+	r['path'], i = _text16(b, i)
+	i += 4                                         # library id
+	r['lib'], i = _text16(b, i)
+	i += 2
+	if struct.unpack_from('<I', b, i)[0] & 0xFFFF0000:
+		i += 2
+	_t, i = _text16(b, i)
+	c = struct.unpack_from('<I', b, i)[0]
+	if c > 1000:
+		raise ValueError('list length')
+	i += 4 + 6 * c + 4
+	r['name'] = str(uuid.UUID(bytes_le=bytes(b[i:i + 16]))).upper()   # the file's internal name
+	i += 32                                        # internal name, database id
+	r['id'], r['occ'], _version, _flags = struct.unpack_from('<4I', b, i)
+	return r, i + 16
+
+
+def occurrenceTable(ufrx_raw):
+	"""Referenced files and occurrences from the UFRxDoc stream, independent of occurrence names
+	(which are empty in many assemblies, e.g. weldments).
+	Returns ({file_id: {'path', 'name', 'occ'}}, [(occurrence_id, file_id, order, instance)]), or
+	None if the stream cannot be read consistently: the occurrences found must match every file's
+	occurrence count."""
+	if not ufrx_raw:
+		return None
+	b = bytes(ufrx_raw)
+	best = None
+	for m in re.finditer(rb'(?:[\x20-\x7e]\x00){5,}', b):
+		files, i = {}, m.start() - 4
+		while True:
+			try:
+				r, j = _invFile(b, i)
+			except Exception:
+				break
+			if not re.search(r'\.(ipt|iam|ipn)$', r['path'], re.I) or r['id'] in files:
+				break
+			files[r['id']] = r
+			i = j
+		if files and (best is None or len(files) > len(best[0])):
+			best = (files, i)
+	if best is None:
+		return None
+	files, i = best
+	total = sum(f['occ'] for f in files.values())
+	occs, orders = [], set()
+	# occurrence records: (0, file id, occurrence id, order, instance), each followed by its sections
+	while i < len(b) - 20 and len(occs) < total:
+		z, f, o, x, n = struct.unpack_from('<5I', b, i)
+		if z == 0 and f in files and 0 < o < 100000 and 0 < x <= total + 16 and 0 < n <= total and x not in orders:
+			occs.append((o, f, x, n))
+			orders.add(x)
+			i += 20
+		else:
+			i += 1
+	count = collections.Counter(f for _o, f, _x, _n in occs)
+	if len(occs) != total or any(count[k] != v['occ'] for k, v in files.items()):
+		return None
+	return files, occs
 
 
 def resolve(base, stored_paths, iam_dir):
 	"""Find the file for component `base`: same folder as the .iam, its sub-folders, then the
 	stored (possibly Windows) path."""
 	names = []
-	# occurrence names may carry an instance suffix ('8125151_8' for 8125151.ipt)
-	bases = [base]
-	m = re.match(r'^(.*)_(\d+)$', base)
-	if m:
-		bases.append(m.group(1))
+	if re.search(r'\.(ipt|iam|ipn)$', base, re.I):
+		# exact file name (occurrence mapped by reference): only that file, never a namesake
+		names = [(base, p) for p in stored_paths if re.split(r'[\\/]', p)[-1].lower() == base.lower()][:1] or [(base, None)]
+		bases = []
+	else:
+		bases = [base]
+		# occurrence names may carry an instance suffix ('8125151_8' for 8125151.ipt)
+		m = re.match(r'^(.*)_(\d+)$', base)
+		if m:
+			bases.append(m.group(1))
 	for b in bases:
 		for p in stored_paths:
 			fn = re.split(r'[\\/]', p)[-1]
@@ -129,12 +222,30 @@ def build(doc, info, iam_path, import_part):
 	comps = doc.addObject('App::DocumentObjectGroup', 'Components')
 	comps.Label = 'Components'
 	containers = {}
+	me = os.path.normcase(os.path.abspath(iam_path))
+	_ACTIVE.append(me)
+	try:
+		_buildComponents(doc, info, iam_path, iam_dir, import_part, comps, containers)
+	finally:
+		_ACTIVE.remove(me)
+	return _buildAssembly(doc, info, name, containers)
+
+
+_ACTIVE = []   # assemblies being imported (outermost first): a component must not be one of them
+
+
+def _buildComponents(doc, info, iam_path, iam_dir, import_part, comps, containers):
 	for label, base, _m in info['occurrences']:
 		if base in containers:
 			continue
 		path = resolve(base, info['files'], iam_dir)
+		if path is not None and os.path.normcase(os.path.abspath(path)) in _ACTIVE:
+			logWarning(u"    component '%s' resolves to %s, which is being imported already - skipped (cyclic reference)" % (base, path))
+			containers[base] = None
+			continue
 		if path is None:
-			stored = [p for p in info['files'] if os.path.splitext(re.split(r'[\\/]', p)[-1])[0].lower() == base.lower()]
+			stem = lambda p: os.path.splitext(re.split(r'[\\/]', p)[-1])[0].lower()
+			stored = [p for p in info['files'] if re.split(r'[\\/]', p)[-1].lower() == base.lower() or stem(p) == base.lower()]
 			n = len([o for o in info['occurrences'] if o[1] == base])
 			logWarning(u"    component '%s' not found next to %s - %d occurrence(s) left out%s"
 			           % (base, iam_path, n, (u"; Inventor saved it as %s - copy that file next to the assembly" % stored[0]) if stored else u""))
@@ -151,6 +262,9 @@ def build(doc, info, iam_path, import_part):
 			if c.ViewObject is not None:
 				c.ViewObject.Visibility = False
 		containers[base] = c
+
+
+def _buildAssembly(doc, info, name, containers):
 	try:
 		import JointObject
 		asm = doc.addObject('Assembly::AssemblyObject', 'Assembly')
